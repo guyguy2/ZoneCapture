@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer neon border -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M28,28h52v52h-52z"
+        android:strokeWidth="3.5"
+        android:strokeColor="#22D3EE"
+        android:strokeLineJoin="round" />
+    <!-- Claimed corner territory -->
+    <path
+        android:fillColor="#0E7490"
+        android:pathData="M28,28h26v26h-26z" />
+    <path
+        android:fillColor="#22D3EE"
+        android:fillAlpha="0.35"
+        android:pathData="M28,28h26v26h-26z" />
+    <!-- Active neon trail -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,28 L54,54 L28,54"
+        android:strokeWidth="3"
+        android:strokeColor="#34D399"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Player node -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M54,54m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <!-- Enemy orb -->
+    <path
+        android:fillColor="#FB7185"
+        android:pathData="M68,68m-5.5,0a5.5,5.5 0,1 1,11 0a5.5,5.5 0,1 1,-11 0" />
+</vector>

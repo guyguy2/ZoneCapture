@@ -1,0 +1,36 @@
+# Gradle & build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+.cxx/
+.externalNativeBuild/
+
+# Extracted libGDX native .so libraries (re-copied by :app:copyAndroidNatives during preBuild)
+app/src/main/jniLibs/
+
+# Local SDK configuration & signing secrets
+local.properties
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+*service-account*.json
+
+# IDE & editor files
+*.iml
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Local agent/tooling symlinks
+.agents/
+.claude/
