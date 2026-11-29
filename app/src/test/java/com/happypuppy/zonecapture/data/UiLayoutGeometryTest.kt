@@ -49,6 +49,7 @@ class UiLayoutGeometryTest {
             "settingsDifficultyRow" to layout.settingsDifficultyRow,
             "settingsControlModeRow" to layout.settingsControlModeRow,
             "settingsReducedMotionRow" to layout.settingsReducedMotionRow,
+            "settingsRateRow" to layout.settingsRateRow,
             "settingsAboutRow" to layout.settingsAboutRow,
             "settingsBottomBackRect" to layout.settingsBottomBackRect,
             "aboutBottomBackRect" to layout.aboutBottomBackRect,
@@ -112,6 +113,8 @@ class UiLayoutGeometryTest {
         assertEquals(UiAction.ToggleControlMode, routeTouchDown(layout, ctrlX, ctrlY, ScreenRoute.SETTINGS, GamePhase.READY))
         val (rmX, rmY) = centerOf(layout.settingsReducedMotionRow)
         assertEquals(UiAction.ToggleReducedMotion, routeTouchDown(layout, rmX, rmY, ScreenRoute.SETTINGS, GamePhase.READY))
+        val (rateX, rateY) = centerOf(layout.settingsRateRow)
+        assertEquals(UiAction.RateApp, routeTouchDown(layout, rateX, rateY, ScreenRoute.SETTINGS, GamePhase.READY))
         val (sabtX, sabtY) = centerOf(layout.settingsAboutRow)
         assertEquals(UiAction.OpenAbout, routeTouchDown(layout, sabtX, sabtY, ScreenRoute.SETTINGS, GamePhase.READY))
         val (sbackX, sbackY) = centerOf(layout.subscreenBackRect)
@@ -123,5 +126,56 @@ class UiLayoutGeometryTest {
         assertEquals(UiAction.CloseAbout, routeTouchDown(layout, sbackX, sbackY, ScreenRoute.ABOUT, GamePhase.READY))
         val (abbackX, abbackY) = centerOf(layout.aboutBottomBackRect)
         assertEquals(UiAction.CloseAbout, routeTouchDown(layout, abbackX, abbackY, ScreenRoute.ABOUT, GamePhase.READY))
+    }
+
+    @Test
+    fun settingsExtendsAcrossWholeScreenForMultipleScreenSizes() {
+        val screenConfigs = listOf(
+            // Compact portrait, standard 16:9, tall 20:9 Pixel 10, wide tablet
+            listOf(540f, 760f, 36f, 24f),
+            listOf(540f, 960f, 0f, 0f),
+            listOf(540f, 1212f, 54f, 38f),
+            listOf(800f, 1280f, 36f, 24f),
+        )
+
+        for (cfg in screenConfigs) {
+            val (worldW, worldH, safeTop, safeBottom) = cfg
+            val tag = "${worldW}x${worldH}"
+            val layout = UiLayoutState().apply { recompute(worldW, worldH, safeTop, safeBottom) }
+
+            // Cards and bottom Back CTA extend across full screen width minus balanced margins
+            assertTrue("$tag audio card width ${layout.settingsAudioCard.w} should extend across screen", layout.settingsAudioCard.w >= worldW - 64f)
+            assertEquals("$tag back button matches card width", layout.settingsAudioCard.w, layout.settingsBottomBackRect.w, 0.01f)
+
+            // All interactive rows + bottom button meet >= 48u touch target floor
+            val rows = listOf(
+                "settingsSoundRow" to layout.settingsSoundRow,
+                "settingsHapticsRow" to layout.settingsHapticsRow,
+                "settingsDifficultyRow" to layout.settingsDifficultyRow,
+                "settingsControlModeRow" to layout.settingsControlModeRow,
+                "settingsReducedMotionRow" to layout.settingsReducedMotionRow,
+                "settingsRateRow" to layout.settingsRateRow,
+                "settingsAboutRow" to layout.settingsAboutRow,
+                "settingsBottomBackRect" to layout.settingsBottomBackRect,
+            )
+            for ((name, rect) in rows) {
+                assertMinTouchTarget("$tag $name", rect)
+                assertTrue("$tag $name top clears topBar", rect.y + rect.h <= layout.topBarRect.y + 0.01f)
+                assertTrue("$tag $name bottom clears safeBottom", rect.y >= safeBottom - 0.01f)
+            }
+
+            // Strict top-to-bottom non-overlapping order spanning the full screen height
+            assertTrue("$tag audio above gameplay", layout.settingsAudioCard.y > layout.settingsGameplayCard.y + layout.settingsGameplayCard.h)
+            assertTrue("$tag gameplay above a11y", layout.settingsGameplayCard.y > layout.settingsA11yCard.y + layout.settingsA11yCard.h)
+            assertTrue("$tag a11y above support", layout.settingsA11yCard.y > layout.settingsSupportCard.y + layout.settingsSupportCard.h)
+            assertTrue("$tag support above back button", layout.settingsSupportCard.y > layout.settingsBottomBackRect.y + layout.settingsBottomBackRect.h)
+            assertTrue("$tag rate row sits above about row", layout.settingsRateRow.y >= layout.settingsAboutRow.y + layout.settingsAboutRow.h - 0.01f)
+
+            // Vertical span fills from near top bar down to near safeBottom
+            val topSpan = layout.topBarRect.y - (layout.settingsAudioCard.y + layout.settingsAudioCard.h)
+            val bottomSpan = layout.settingsBottomBackRect.y - safeBottom
+            assertTrue("$tag top gap $topSpan should be compact", topSpan in 10f..90f)
+            assertTrue("$tag bottom gap $bottomSpan should be anchored near safeBottom", bottomSpan in 12f..32f)
+        }
     }
 }

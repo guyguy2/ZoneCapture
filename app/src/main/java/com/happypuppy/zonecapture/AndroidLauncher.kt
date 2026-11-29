@@ -1,6 +1,9 @@
 package com.happypuppy.zonecapture
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowInsets
@@ -45,6 +48,7 @@ class AndroidLauncher : AndroidApplication() {
                 safeInsetsPxProvider = { readWindowSafeInsetsPx() },
                 appVersionName = BuildConfig.VERSION_NAME,
                 appVersionCode = BuildConfig.VERSION_CODE,
+                onRateApp = { openPlayStore() },
             ),
             config,
         )
@@ -60,6 +64,32 @@ class AndroidLauncher : AndroidApplication() {
             view.onApplyWindowInsets(windowInsets)
         }
         decorView.requestApplyInsets()
+    }
+
+    private fun openPlayStore() {
+        runOnUiThread {
+            val marketIntent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse(ZoneCaptureGdxGame.playStoreMarketUri(packageName)),
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                startActivity(marketIntent)
+            } catch (_: ActivityNotFoundException) {
+                val webIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse(ZoneCaptureGdxGame.playStoreWebUrl(packageName)),
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                try {
+                    startActivity(webIntent)
+                } catch (_: ActivityNotFoundException) {
+                    // No Play Store or browser installed; ignore safely.
+                }
+            }
+        }
     }
 
     private fun readWindowSafeInsetsPx(): Pair<Float, Float> {

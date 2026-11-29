@@ -67,6 +67,7 @@ internal class UiLayoutState {
 
     var settingsSupportHeaderY: Float = 0f
     var settingsSupportCard = HitRect(0f, 0f, 0f, 0f)
+    var settingsRateRow = HitRect(0f, 0f, 0f, 0f)
     var settingsAboutRow = HitRect(0f, 0f, 0f, 0f)
 
     var settingsBottomBackRect = HitRect(0f, 0f, 0f, 0f)
@@ -175,49 +176,81 @@ internal class UiLayoutState {
     }
 
     private fun recomputeSettings() {
-        val containerW = (worldW - 32f).coerceAtMost(SETTINGS_MAX_W)
-        val containerX = (worldW - containerW) * 0.5f
-        val rowH = 56f
-        val headerH = 20f
-        val headerGap = 6f
-        val sectionGap = 14f
+        val marginX = (worldW * 0.036f).coerceIn(16f, 32f)
+        val containerW = (worldW - marginX * 2f).coerceAtLeast(280f)
+        val containerX = marginX
 
-        var cursorY = topBarRect.y - 16f
+        val availableH = (topBarRect.y - safeBottom).coerceAtLeast(480f)
+        val topPad = (availableH * 0.020f).coerceIn(12f, 28f)
+        val bottomPad = (availableH * 0.020f).coerceIn(14f, 28f)
+        val backBtnH = (availableH * 0.056f).coerceIn(50f, 64f)
+        val backBtnGap = (availableH * 0.022f).coerceIn(12f, 28f)
 
-        // 1. Audio & Feedback
-        settingsAudioHeaderY = cursorY - 6f
+        val backBtnY = safeBottom + bottomPad
+        settingsBottomBackRect = HitRect(containerX, backBtnY, containerW, backBtnH)
+
+        val contentTop = topBarRect.y - topPad
+        val contentBottom = backBtnY + backBtnH + backBtnGap
+        val usableH = (contentTop - contentBottom).coerceAtLeast(380f)
+
+        val sectionCount = 4
+        val sectionGapCount = 3
+        val totalRows = 7
+
+        var headerH = (usableH * 0.025f).coerceIn(16f, 24f)
+        var headerGap = (usableH * 0.008f).coerceIn(4f, 10f)
+        var sectionGap = (usableH * 0.024f).coerceIn(10f, 28f)
+
+        var chromeH = sectionCount * (headerH + headerGap) + sectionGapCount * sectionGap
+        var rawRowH = (usableH - chromeH) / totalRows
+
+        // On compact viewports, tighten chrome first so rows always satisfy >= 48u touch target.
+        if (rawRowH < MIN_TOUCH_TARGET) {
+            headerH = 14f
+            headerGap = 3f
+            sectionGap = 6f
+            chromeH = sectionCount * (headerH + headerGap) + sectionGapCount * sectionGap
+            rawRowH = ((usableH - chromeH) / totalRows).coerceAtLeast(MIN_TOUCH_TARGET)
+        }
+
+        // Cap extreme row heights on very tall/tablet screens and distribute any surplus into gaps.
+        val rowH = rawRowH.coerceAtMost(104f)
+        val surplus = (usableH - chromeH - rowH * totalRows).coerceAtLeast(0f)
+        if (surplus > 0f) {
+            sectionGap += surplus / (sectionGapCount + 1)
+        }
+
+        var cursorY = contentTop
+
+        // 1. Audio & Feedback (2 rows)
+        settingsAudioHeaderY = cursorY - headerH * 0.5f
         cursorY -= (headerH + headerGap)
         settingsAudioCard = HitRect(containerX, cursorY - rowH * 2f, containerW, rowH * 2f)
         settingsSoundRow = HitRect(containerX, cursorY - rowH, containerW, rowH)
         settingsHapticsRow = HitRect(containerX, cursorY - rowH * 2f, containerW, rowH)
         cursorY -= (rowH * 2f + sectionGap)
 
-        // 2. Gameplay
-        settingsGameplayHeaderY = cursorY - 6f
+        // 2. Gameplay (2 rows)
+        settingsGameplayHeaderY = cursorY - headerH * 0.5f
         cursorY -= (headerH + headerGap)
         settingsGameplayCard = HitRect(containerX, cursorY - rowH * 2f, containerW, rowH * 2f)
         settingsDifficultyRow = HitRect(containerX, cursorY - rowH, containerW, rowH)
         settingsControlModeRow = HitRect(containerX, cursorY - rowH * 2f, containerW, rowH)
         cursorY -= (rowH * 2f + sectionGap)
 
-        // 3. Accessibility
-        settingsA11yHeaderY = cursorY - 6f
+        // 3. Accessibility (1 row)
+        settingsA11yHeaderY = cursorY - headerH * 0.5f
         cursorY -= (headerH + headerGap)
         settingsA11yCard = HitRect(containerX, cursorY - rowH, containerW, rowH)
         settingsReducedMotionRow = HitRect(containerX, cursorY - rowH, containerW, rowH)
         cursorY -= (rowH + sectionGap)
 
-        // 4. Support
-        settingsSupportHeaderY = cursorY - 6f
+        // 4. Support (2 rows: Rate Us + About ZoneCapture)
+        settingsSupportHeaderY = cursorY - headerH * 0.5f
         cursorY -= (headerH + headerGap)
-        settingsSupportCard = HitRect(containerX, cursorY - rowH, containerW, rowH)
-        settingsAboutRow = HitRect(containerX, cursorY - rowH, containerW, rowH)
-        cursorY -= (rowH + 18f)
-
-        val backBtnW = containerW.coerceAtMost(240f)
-        val backBtnX = (worldW - backBtnW) * 0.5f
-        val backBtnY = (cursorY - 50f).coerceAtLeast(safeBottom + 16f)
-        settingsBottomBackRect = HitRect(backBtnX, backBtnY, backBtnW, 50f)
+        settingsSupportCard = HitRect(containerX, cursorY - rowH * 2f, containerW, rowH * 2f)
+        settingsRateRow = HitRect(containerX, cursorY - rowH, containerW, rowH)
+        settingsAboutRow = HitRect(containerX, cursorY - rowH * 2f, containerW, rowH)
     }
 
     private fun recomputeAbout() {
@@ -268,6 +301,7 @@ internal fun routeTouchDown(
             layout.settingsDifficultyRow.contains(worldX, worldY) -> UiAction.CycleDifficulty
             layout.settingsControlModeRow.contains(worldX, worldY) -> UiAction.ToggleControlMode
             layout.settingsReducedMotionRow.contains(worldX, worldY) -> UiAction.ToggleReducedMotion
+            layout.settingsRateRow.contains(worldX, worldY) -> UiAction.RateApp
             layout.settingsAboutRow.contains(worldX, worldY) -> UiAction.OpenAbout
             else -> null
         }

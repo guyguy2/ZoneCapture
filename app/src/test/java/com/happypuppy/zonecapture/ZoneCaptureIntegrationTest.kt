@@ -220,4 +220,16 @@ class ZoneCaptureIntegrationTest {
         assertEquals(gameOver.levelReached, updated.highestLevel)
         assertEquals(gameOver.levelReached, sim.highestLevel)
     }
+
+    @Test
+    fun playStoreLinksUseExpectedPackageFormat() {
+        assertEquals(
+            "market://details?id=com.happypuppy.zonecapture",
+            ZoneCaptureGdxGame.playStoreMarketUri("com.happypuppy.zonecapture"),
+        )
+        assertEquals(
+            "https://play.google.com/store/apps/details?id=com.happypuppy.zonecapture",
+            ZoneCaptureGdxGame.playStoreWebUrl("com.happypuppy.zonecapture"),
+        )
+    }
 }

@@ -39,6 +39,7 @@ class ZoneCaptureGdxGame(
     private val appVersionCode: Int = BuildConfig.VERSION_CODE,
     private val simFactory: () -> ZoneSimulation = { ZoneCaptureEngine() },
     private val storeFactory: () -> PreferencesStore = { AndroidPreferencesStore() },
+    private val onRateApp: () -> Unit = {},
 ) : ApplicationAdapter() {
 
     private lateinit var camera: OrthographicCamera
@@ -353,6 +354,9 @@ class ZoneCaptureGdxGame(
                 inputController.controlMode = settings.controlMode
                 inputController.reset()
             }
+            UiAction.RateApp -> {
+                onRateApp()
+            }
         }
         syncInputEnabled()
     }
@@ -390,6 +394,12 @@ class ZoneCaptureGdxGame(
         const val SWIPE_RESERVE_WORLD = 20f
 
         internal fun shouldCatchBackKey(route: ScreenRoute): Boolean = route != ScreenRoute.TITLE
+
+        internal fun playStoreMarketUri(packageName: String): String =
+            "market://details?id=$packageName"
+
+        internal fun playStoreWebUrl(packageName: String): String =
+            "https://play.google.com/store/apps/details?id=$packageName"
     }
 }
 

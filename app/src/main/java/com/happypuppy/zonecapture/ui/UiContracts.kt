@@ -37,6 +37,7 @@ sealed interface UiAction {
     data object ToggleReducedMotion : UiAction
     data object CycleDifficulty : UiAction
     data object ToggleControlMode : UiAction
+    data object RateApp : UiAction
 }
 
 object GameUiPalette {
@@ -202,6 +203,26 @@ object GameUiPrimitives {
             centerX - 4f, centerY + 7f,
             centerX - 4f, centerY - 7f,
         )
+    }
+
+    fun drawStarIcon(shapes: ShapeRenderer, centerX: Float, centerY: Float, outerRadius: Float, color: Color) {
+        shapes.color = color
+        val innerRadius = outerRadius * 0.44f
+        val step = (Math.PI / 5.0).toFloat()
+        val startAngle = (Math.PI / 2.0).toFloat()
+        for (i in 0 until 5) {
+            val outerAngle = startAngle + i * 2f * step
+            val leftInnerAngle = outerAngle - step
+            val rightInnerAngle = outerAngle + step
+            val ox = centerX + kotlin.math.cos(outerAngle) * outerRadius
+            val oy = centerY + kotlin.math.sin(outerAngle) * outerRadius
+            val lx = centerX + kotlin.math.cos(leftInnerAngle) * innerRadius
+            val ly = centerY + kotlin.math.sin(leftInnerAngle) * innerRadius
+            val rx = centerX + kotlin.math.cos(rightInnerAngle) * innerRadius
+            val ry = centerY + kotlin.math.sin(rightInnerAngle) * innerRadius
+            shapes.triangle(centerX, centerY, lx, ly, ox, oy)
+            shapes.triangle(centerX, centerY, ox, oy, rx, ry)
+        }
     }
 
     fun drawPauseBarsIcon(shapes: ShapeRenderer, centerX: Float, centerY: Float, color: Color) {
@@ -880,7 +901,7 @@ class UiOverlayRenderer : Disposable {
         drawSettingsCardWithDivider(shapes, uiLayout.settingsAudioCard, twoRows = true)
         drawSettingsCardWithDivider(shapes, uiLayout.settingsGameplayCard, twoRows = true)
         drawSettingsCardWithDivider(shapes, uiLayout.settingsA11yCard, twoRows = false)
-        drawSettingsCardWithDivider(shapes, uiLayout.settingsSupportCard, twoRows = false)
+        drawSettingsCardWithDivider(shapes, uiLayout.settingsSupportCard, twoRows = true)
 
         // Switches
         GameUiPrimitives.drawSwitchControl(
@@ -904,14 +925,14 @@ class UiOverlayRenderer : Disposable {
 
         // Difficulty pill badge
         val diffRow = uiLayout.settingsDifficultyRow
-        val diffPill = HitRect(diffRow.x + diffRow.w - 112f, diffRow.y + 12f, 96f, 32f)
+        val diffPill = HitRect(diffRow.x + diffRow.w - 112f, diffRow.y + (diffRow.h - 32f) * 0.5f, 96f, 32f)
         GameUiPrimitives.drawRoundedRectFilled(
             shapes, diffPill.x, diffPill.y, diffPill.w, diffPill.h, 16f, difficultyAccent(settings.difficulty)
         )
 
         // Control Mode segmented toggle pill [ SWIPE | D-PAD ]
         val ctrlRow = uiLayout.settingsControlModeRow
-        val ctrlBox = HitRect(ctrlRow.x + ctrlRow.w - 154f, ctrlRow.y + 11f, 138f, 34f)
+        val ctrlBox = HitRect(ctrlRow.x + ctrlRow.w - 154f, ctrlRow.y + (ctrlRow.h - 34f) * 0.5f, 138f, 34f)
         GameUiPrimitives.drawRoundedRectBordered(
             shapes, ctrlBox, 17f, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 1f
         )
@@ -919,6 +940,23 @@ class UiOverlayRenderer : Disposable {
         val activeCtrlX = if (settings.controlMode == ControlMode.SWIPE) ctrlBox.x + 3f else ctrlBox.x + 3f + halfCtrlW
         GameUiPrimitives.drawRoundedRectFilled(
             shapes, activeCtrlX, ctrlBox.y + 3f, halfCtrlW, ctrlBox.h - 6f, 14f, GameUiPalette.ACCENT_PRIMARY
+        )
+
+        // Rate Us star + trailing chevron
+        val rateRow = uiLayout.settingsRateRow
+        val rateCenterY = rateRow.y + rateRow.h * 0.5f
+        GameUiPrimitives.drawStarIcon(
+            shapes,
+            rateRow.x + rateRow.w - 44f,
+            rateCenterY,
+            9f,
+            GameUiPalette.ACCENT_WARN,
+        )
+        GameUiPrimitives.drawChevronRightIcon(
+            shapes,
+            rateRow.x + rateRow.w - 22f,
+            rateCenterY,
+            GameUiPalette.TEXT_SECONDARY,
         )
 
         // About trailing chevron
@@ -997,6 +1035,7 @@ class UiOverlayRenderer : Disposable {
         )
 
         drawSettingRowText(batch, font, uiLayout.settingsReducedMotionRow, "Reduced Motion", "Disable shake & flashes")
+        drawSettingRowText(batch, font, rateRow, "Rate Us", "Rate ZoneCapture on Google Play")
         drawSettingRowText(batch, font, aboutRow, "About ZoneCapture", "Version $appVersionName ($appVersionCode)")
 
         drawButtonText(batch, font, "BACK", uiLayout.settingsBottomBackRect, 1.05f, GameUiPalette.TEXT_PRIMARY)
@@ -1147,11 +1186,13 @@ class UiOverlayRenderer : Disposable {
         title: String,
         subtitle: String,
     ) {
+        val centerY = row.y + row.h * 0.5f
+        val verticalOffset = (row.h * 0.16f).coerceIn(10f, 14f)
         GameUiPrimitives.drawLeftText(
-            batch, font, glyphLayout, title, row.x + 16f, row.y + row.h * 0.66f, 1.05f, GameUiPalette.TEXT_PRIMARY
+            batch, font, glyphLayout, title, row.x + 16f, centerY + verticalOffset, 1.05f, GameUiPalette.TEXT_PRIMARY
         )
         GameUiPrimitives.drawLeftText(
-            batch, font, glyphLayout, subtitle, row.x + 16f, row.y + row.h * 0.30f, 0.82f, GameUiPalette.TEXT_SECONDARY
+            batch, font, glyphLayout, subtitle, row.x + 16f, centerY - verticalOffset, 0.82f, GameUiPalette.TEXT_SECONDARY
         )
     }
 
