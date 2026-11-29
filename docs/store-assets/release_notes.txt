@@ -1,0 +1,6 @@
+Initial 1.0.0 release of ZoneCapture: Neon Arcade!
+- Classic Xonix territory-capture gameplay with glowing neon visuals and 60 FPS performance
+- Swipe-anywhere controls and full-width bottom touch pad mode
+- Easy, Normal, and Hard difficulty levels with Level 3+ border-patrolling tracers
+- Synthesized retro-neon sound effects, haptics, and Reduced Motion option
+- 100% offline with zero ads or tracking

@@ -1,0 +1,10 @@
+ZoneCapture: Neon Arcade is a fast, one-handed Xonix territory-capture arcade game built for crisp mobile play.
+
+Venture out from the safe neon border to slice off sections of the playfield. Return safely to claimed ground to fill and capture the enclosed territory. Reach 75% claimed territory to clear the level - while dodging bouncing energy orbs and border-patrolling tracers that cut your trail on contact.
+
+KEY FEATURES
+- Classic Xonix territory capture with modern neon polish: multi-region flood fill, big-slice combo multipliers, claim-wave animations, danger-proximity pulses, and particle bursts.
+- Two mobile-first control modes: swipe anywhere on screen for rapid multi-turn carving, or switch to the full-width bottom touch pad with a responsive centered directional indicator.
+- Escalating challenge: choose Easy, Normal, or Hard difficulty with faster orbs, denser boards, and border-patrolling tracer enemies starting at Level 3.
+- Retro-neon audio and haptics: synthesized arcade sound effects and tactile feedback (both toggleable in Settings), plus a Reduced Motion accessibility option.
+- Lightweight and respectful: 100% offline, zero ads, zero tracking, zero accounts, and instant startup.
