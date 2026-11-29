@@ -1,9 +1,22 @@
+import com.github.triplet.gradle.androidpublisher.ReleaseStatus
+import java.util.Properties
+
 plugins {
     id("com.android.application")
+    id("com.github.triplet.play")
 }
 
 val gdxVersion = "1.14.2"
 val natives: Configuration by configurations.creating
+
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties") // local only, git-ignored
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
+fun signingValue(env: String, prop: String): String? =
+    System.getenv(env)?.takeIf { it.isNotBlank() }
+        ?: keystoreProps.getProperty(prop)?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "com.happypuppy.zonecapture"
@@ -13,11 +26,27 @@ android {
         applicationId = "com.happypuppy.zonecapture"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = (project.findProperty("versionCode") as String?)?.toInt()
+            ?: System.getenv("VERSION_CODE")?.toInt()
+            ?: 1
+        versionName = (project.findProperty("versionName") as String?)
+            ?: System.getenv("VERSION_NAME")
+            ?: "1.0.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    val releaseKeystorePath = signingValue("ANDROID_KEYSTORE_PATH", "storeFile")
+    signingConfigs {
+        if (releaseKeystorePath != null) {
+            create("release") {
+                storeFile = file(releaseKeystorePath)
+                storePassword = signingValue("ANDROID_KEYSTORE_PASSWORD", "storePassword")
+                keyAlias = signingValue("ANDROID_KEY_ALIAS", "keyAlias")
+                keyPassword = signingValue("ANDROID_KEY_PASSWORD", "keyPassword")
+            }
         }
     }
 
@@ -33,7 +62,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            if (releaseKeystorePath != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+            ndk {
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
         }
     }
 
@@ -60,6 +94,24 @@ kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
+}
+
+// Local / CI policy gate: Google Play requires targetSdk >= 36 for phone/tablet releases.
+val minPlayTargetSdk = 36
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        val target = variant.targetSdk.apiLevel
+        check(target >= minPlayTargetSdk) {
+            "targetSdk $target < $minPlayTargetSdk required by Google Play"
+        }
+    }
+}
+
+play {
+    useApplicationDefaultCredentials.set(true)
+    track.set("internal")
+    releaseStatus.set(ReleaseStatus.COMPLETED)
+    defaultToAppBundles.set(true)
 }
 
 dependencies {
