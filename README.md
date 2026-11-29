@@ -61,3 +61,7 @@ Requires JDK 17+ (e.g., Android Studio's bundled JBR) and Android SDK 36.
 - **Android SDK:** `minSdk = 31`, `compileSdk = 36`, `targetSdk = 36`
 - **Build:** Android Gradle Plugin `9.5.2`, Gradle `9.9.2`, R8 minification + resource shrinking
 - **Testing:** JUnit `4.13.2` (124 JVM unit tests)
+
+## License
+
+MIT License - see [LICENSE](LICENSE) for details.
