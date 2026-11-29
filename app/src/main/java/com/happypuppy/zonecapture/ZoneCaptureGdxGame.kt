@@ -29,6 +29,7 @@ import com.happypuppy.zonecapture.render.BoardLayoutCalculator
 import com.happypuppy.zonecapture.render.BoardRenderer
 import com.happypuppy.zonecapture.ui.GameUiPalette
 import com.happypuppy.zonecapture.ui.ScreenRoute
+import com.happypuppy.zonecapture.ui.StartupSplashController
 import com.happypuppy.zonecapture.ui.UiAction
 import com.happypuppy.zonecapture.ui.UiOverlayRenderer
 
@@ -40,6 +41,8 @@ class ZoneCaptureGdxGame(
     private val simFactory: () -> ZoneSimulation = { ZoneCaptureEngine() },
     private val storeFactory: () -> PreferencesStore = { AndroidPreferencesStore() },
     private val onRateApp: () -> Unit = {},
+    private val systemReducedMotionProvider: () -> Boolean = { false },
+    private val onFirstFrameRendered: () -> Unit = {},
 ) : ApplicationAdapter() {
 
     private lateinit var camera: OrthographicCamera
@@ -57,11 +60,14 @@ class ZoneCaptureGdxGame(
     private lateinit var uiOverlay: UiOverlayRenderer
 
     private val navigator = ZoneRouteNavigator()
+    private val startupSplash = StartupSplashController()
     private val route: ScreenRoute
         get() = navigator.route
     private var isNewBest: Boolean = false
     private var gameOverRecorded: Boolean = false
     private var lastCatchBackKey: Boolean? = null
+    private var systemReducedMotion: Boolean = false
+    private var firstFrameNotified: Boolean = false
 
     private val touchWorld = Vector2()
     private val frameEvents = ArrayList<SimEvent>(16)
@@ -79,6 +85,7 @@ class ZoneCaptureGdxGame(
 
         repo = GameRepository(storeFactory())
         settings = repo.load()
+        systemReducedMotion = systemReducedMotionProvider()
 
         sim = simFactory().apply {
             setHighScoreSummary(settings.highScore, settings.highestLevel)
@@ -98,6 +105,12 @@ class ZoneCaptureGdxGame(
 
         Gdx.input.inputProcessor = object : InputAdapter() {
             override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
+                if (startupSplash.isActive) {
+                    if (startupSplash.skip()) {
+                        audio.playUiTap()
+                    }
+                    return true
+                }
                 viewport.unproject(touchWorld.set(screenX.toFloat(), screenY.toFloat()))
                 val action = uiOverlay.handleTouchDown(touchWorld.x, touchWorld.y, route, sim)
                 if (action != null) {
@@ -113,17 +126,25 @@ class ZoneCaptureGdxGame(
             }
 
             override fun touchDragged(screenX: Int, screenY: Int, pointer: Int): Boolean {
+                if (startupSplash.isActive) return true
                 if (route != ScreenRoute.PLAYING || sim.phase != GamePhase.PLAYING) return true
                 viewport.unproject(touchWorld.set(screenX.toFloat(), screenY.toFloat()))
                 return inputController.onTouchDragged(pointer, touchWorld.x, touchWorld.y)
             }
 
             override fun touchUp(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
+                if (startupSplash.isActive) return true
                 val handled = inputController.onTouchUp(pointer)
                 return handled || route != ScreenRoute.PLAYING || sim.phase != GamePhase.PLAYING
             }
 
             override fun keyDown(keycode: Int): Boolean {
+                if (startupSplash.isActive &&
+                    (keycode == Input.Keys.ENTER || keycode == Input.Keys.SPACE)
+                ) {
+                    startupSplash.skip()
+                    return true
+                }
                 if (keycode == Input.Keys.BACK || keycode == Input.Keys.ESCAPE) {
                     if (route == ScreenRoute.TITLE) {
                         return false
@@ -144,7 +165,11 @@ class ZoneCaptureGdxGame(
 
     override fun render() {
         val dt = Gdx.graphics.deltaTime
-        if (route == ScreenRoute.PLAYING) {
+        val effectiveReducedMotion = settings.reducedMotion || systemReducedMotion
+        if (startupSplash.isActive) {
+            startupSplash.step(dt, effectiveReducedMotion)
+            frameEvents.clear()
+        } else if (route == ScreenRoute.PLAYING) {
             sim.stepFrame(dt)
             frameEvents.clear()
             sim.drainEvents(frameEvents)
@@ -203,39 +228,62 @@ class ZoneCaptureGdxGame(
         shapes.projectionMatrix = camera.combined
         batch.projectionMatrix = camera.combined
 
-        if (route == ScreenRoute.PLAYING) {
-            boardRenderer.render(
+        if (!startupSplash.isActive || startupSplash.isRevealingUnderlying) {
+            if (route == ScreenRoute.PLAYING) {
+                boardRenderer.render(
+                    batch = batch,
+                    shapes = shapes,
+                    font = font,
+                    layout = layout,
+                    sim = sim,
+                    events = frameEvents,
+                    dt = dt,
+                    reducedMotion = effectiveReducedMotion,
+                )
+
+                if (sim.phase == GamePhase.PLAYING) {
+                    inputController.drawOverlay(shapes)
+                }
+            }
+
+            uiOverlay.render(
                 batch = batch,
                 shapes = shapes,
                 font = font,
                 layout = layout,
+                worldW = worldW,
+                worldH = worldH,
+                safeTop = safeTop,
+                safeBottom = safeBottom,
+                route = route,
                 sim = sim,
-                events = frameEvents,
-                dt = dt,
-                reducedMotion = settings.reducedMotion,
+                settings = settings,
+                isNewBest = isNewBest,
+                appVersionName = appVersionName,
+                appVersionCode = appVersionCode,
             )
-
-            if (sim.phase == GamePhase.PLAYING) {
-                inputController.drawOverlay(shapes)
-            }
         }
 
-        uiOverlay.render(
-            batch = batch,
-            shapes = shapes,
-            font = font,
-            layout = layout,
-            worldW = worldW,
-            worldH = worldH,
-            safeTop = safeTop,
-            safeBottom = safeBottom,
-            route = route,
-            sim = sim,
-            settings = settings,
-            isNewBest = isNewBest,
-            appVersionName = appVersionName,
-            appVersionCode = appVersionCode,
-        )
+        if (startupSplash.isActive) {
+            uiOverlay.renderStartupSplash(
+                batch = batch,
+                shapes = shapes,
+                font = font,
+                worldW = worldW,
+                worldH = worldH,
+                safeTop = safeTop,
+                safeBottom = safeBottom,
+                backdropAlpha = startupSplash.backdropAlpha,
+                contentAlpha = startupSplash.contentAlpha,
+                contentScale = startupSplash.contentScale,
+                progress = startupSplash.progress,
+            )
+        }
+
+        if (!firstFrameNotified) {
+            firstFrameNotified = true
+            onFirstFrameRendered()
+        }
     }
 
     override fun pause() {
@@ -248,6 +296,7 @@ class ZoneCaptureGdxGame(
     }
 
     override fun resume() {
+        systemReducedMotion = systemReducedMotionProvider()
         boardRenderer.invalidateTexture()
         inputController.reset()
         syncInputEnabled()
@@ -362,7 +411,8 @@ class ZoneCaptureGdxGame(
     }
 
     private fun syncInputEnabled() {
-        inputController.inputEnabled = (route == ScreenRoute.PLAYING && sim.phase == GamePhase.PLAYING)
+        inputController.inputEnabled =
+            (!startupSplash.isActive && route == ScreenRoute.PLAYING && sim.phase == GamePhase.PLAYING)
         val catchBack = shouldCatchBackKey(route)
         if (lastCatchBackKey != catchBack) {
             Gdx.input?.setCatchKey(Input.Keys.BACK, catchBack)

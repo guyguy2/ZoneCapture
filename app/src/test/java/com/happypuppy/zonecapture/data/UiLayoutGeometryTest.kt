@@ -178,4 +178,29 @@ class UiLayoutGeometryTest {
             assertTrue("$tag bottom gap $bottomSpan should be anchored near safeBottom", bottomSpan in 12f..32f)
         }
     }
+
+    @Test
+    fun aboutColophonLogoSitsCleanlyAtBottomBelowBackButton() {
+        val screenConfigs = listOf(
+            listOf(540f, 760f, 36f, 24f),
+            listOf(540f, 960f, 0f, 0f),
+            listOf(540f, 1212f, 54f, 38f),
+            listOf(800f, 1280f, 36f, 24f),
+        )
+
+        for (cfg in screenConfigs) {
+            val (worldW, worldH, safeTop, safeBottom) = cfg
+            val tag = "${worldW}x${worldH}"
+            val layout = UiLayoutState().apply { recompute(worldW, worldH, safeTop, safeBottom) }
+            val logo = layout.aboutColophonLogoRect
+
+            assertTrue("$tag logo height ${logo.h} must be visible", logo.h in 48f..92f)
+            assertTrue("$tag logo width ${logo.w} must fit inside screen", logo.x >= 0f && logo.x + logo.w <= worldW)
+            assertTrue("$tag logo sits above colophon text & safeBottom", logo.y >= safeBottom + 56f)
+            assertTrue(
+                "$tag logo top (${logo.y + logo.h}) must clear aboutBottomBackRect (${layout.aboutBottomBackRect.y})",
+                logo.y + logo.h <= layout.aboutBottomBackRect.y - 8f,
+            )
+        }
+    }
 }

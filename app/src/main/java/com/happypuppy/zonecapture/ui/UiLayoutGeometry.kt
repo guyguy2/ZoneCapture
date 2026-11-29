@@ -77,6 +77,7 @@ internal class UiLayoutState {
     var aboutContainerW: Float = 0f
     var aboutInfoCard = HitRect(0f, 0f, 0f, 0f)
     var aboutBottomBackRect = HitRect(0f, 0f, 0f, 0f)
+    var aboutColophonLogoRect = HitRect(0f, 0f, 0f, 0f)
 
     init {
         recompute(540f, 960f, 0f, 0f)
@@ -265,8 +266,18 @@ internal class UiLayoutState {
 
         val backW = containerW.coerceAtMost(220f)
         val backX = (worldW - backW) * 0.5f
-        val backY = (aboutInfoCard.y - 74f).coerceAtLeast(safeBottom + 80f)
+        val backY = (aboutInfoCard.y - 74f).coerceAtLeast(safeBottom + 132f)
         aboutBottomBackRect = HitRect(backX, backY, backW, 50f)
+
+        val logoBottomY = safeBottom + 60f
+        val availableLogoH = (aboutBottomBackRect.y - 16f - logoBottomY).coerceIn(48f, 92f)
+        val logoW = availableLogoH * HAPPY_PUPPY_LOGO_ASPECT
+        aboutColophonLogoRect = HitRect(
+            x = (worldW - logoW) * 0.5f,
+            y = logoBottomY,
+            w = logoW,
+            h = availableLogoH,
+        )
     }
 
     companion object {
@@ -275,6 +286,7 @@ internal class UiLayoutState {
         const val MODAL_MAX_W = 420f
         const val SETTINGS_MAX_W = 640f
         const val MIN_TOUCH_TARGET = 48f
+        const val HAPPY_PUPPY_LOGO_ASPECT = 1.5f
     }
 }
 

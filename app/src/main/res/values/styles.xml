@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.ZoneCapture" parent="@android:style/Theme.NoTitleBar">
+        <item name="android:windowBackground">@color/zonecapture_bg</item>
+        <item name="android:colorBackground">@color/zonecapture_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+
+    <!-- Android 12+ system splash theme (Jetpack core-splashscreen). -->
+    <style name="Theme.ZoneCapture.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/zonecapture_bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash</item>
+        <item name="postSplashScreenTheme">@style/Theme.ZoneCapture</item>
+    </style>
+</resources>

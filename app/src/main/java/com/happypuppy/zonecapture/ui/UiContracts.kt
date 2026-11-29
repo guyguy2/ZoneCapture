@@ -3,6 +3,7 @@ package com.happypuppy.zonecapture.ui
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.GL20
+import com.badlogic.gdx.graphics.Texture
 import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
@@ -316,6 +317,10 @@ object GameUiPrimitives {
 class UiOverlayRenderer : Disposable {
     private val glyphLayout = GlyphLayout()
     private val uiLayout = UiLayoutState()
+    private val scratchColor = Color()
+    private val scratchAccent = Color()
+    private val scratchTextPrimary = Color()
+    private val scratchTextSecondary = Color()
 
     private var hasComputedLayout: Boolean = false
     private var lastWorldW: Float = -1f
@@ -323,6 +328,8 @@ class UiOverlayRenderer : Disposable {
     private var lastSafeTop: Float = -1f
     private var lastSafeBottom: Float = -1f
     private var configuredFont: BitmapFont? = null
+    private var happyPuppyLogo: Texture? = null
+    private var happyPuppyLogoChecked: Boolean = false
 
     fun render(
         batch: SpriteBatch,
@@ -372,7 +379,174 @@ class UiOverlayRenderer : Disposable {
         return routeTouchDown(uiLayout, worldX, worldY, route, sim.phase)
     }
 
-    override fun dispose() = Unit
+    override fun dispose() {
+        happyPuppyLogo?.dispose()
+        happyPuppyLogo = null
+        happyPuppyLogoChecked = false
+    }
+
+    fun renderStartupSplash(
+        batch: SpriteBatch,
+        shapes: ShapeRenderer,
+        font: BitmapFont,
+        worldW: Float,
+        worldH: Float,
+        safeTop: Float,
+        safeBottom: Float,
+        backdropAlpha: Float,
+        contentAlpha: Float,
+        contentScale: Float,
+        progress: Float,
+    ) {
+        val bgAlpha = backdropAlpha.coerceIn(0f, 1f)
+        val fgAlpha = contentAlpha.coerceIn(0f, 1f)
+        if (bgAlpha <= 0.001f && fgAlpha <= 0.001f) return
+
+        ensureFontTabularDigits(font)
+
+        val cx = worldW * 0.5f
+        val topEdge = worldH - safeTop - 24f
+        val bottomEdge = safeBottom + 24f
+        val cy = bottomEdge + (topEdge - bottomEdge) * 0.5f
+        val scale = contentScale.coerceIn(0.85f, 1.05f)
+
+        val mascotY = cy + 124f
+        val studioTitleY = cy + 16f
+        val presentsY = cy - 16f
+        val dividerY = cy - 48f
+        val emblemY = cy - 108f
+        val gameTitleY = cy - 168f
+        val taglineY = cy - 202f
+        val barW = (worldW * 0.42f).coerceIn(160f, 220f)
+        val barH = 4f
+        val barY = safeBottom + 78f
+        val skipHintY = safeBottom + 48f
+
+        GameUiPrimitives.enableAlphaBlend()
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+
+        // Full-screen dark canvas backdrop (stays opaque until foreground clears, then fades cleanly)
+        if (bgAlpha > 0.001f) {
+            scratchColor.set(GameUiPalette.BG_CANVAS).apply { a = bgAlpha }
+            shapes.color = scratchColor
+            shapes.rect(0f, 0f, worldW, worldH)
+        }
+
+        if (fgAlpha > 0.001f) {
+            // Subtle ambient cyan halos behind the studio mascot
+            scratchAccent.set(GameUiPalette.ACCENT_PRIMARY).apply { a = 0.06f * fgAlpha }
+            shapes.color = scratchAccent
+            shapes.circle(cx, mascotY, 128f * scale, 36)
+            scratchAccent.a = 0.11f * fgAlpha
+            shapes.color = scratchAccent
+            shapes.circle(cx, mascotY, 88f * scale, 32)
+
+            // Accent divider pill between studio branding and game identity
+            scratchAccent.set(GameUiPalette.ACCENT_PRIMARY).apply { a = 0.72f * fgAlpha }
+            GameUiPrimitives.drawRoundedRectFilled(
+                shapes = shapes,
+                x = cx - 28f,
+                y = dividerY - 1.5f,
+                w = 56f,
+                h = 3f,
+                radius = 1.5f,
+                color = scratchAccent,
+            )
+
+            // Zone Capture neon emblem (matching Title screen)
+            val emblemSize = 54f * scale
+            val half = emblemSize * 0.5f
+            val ex = cx - half
+            val ey = emblemY - half
+            scratchAccent.set(GameUiPalette.ACCENT_PRIMARY).apply { a = fgAlpha }
+            GameUiPrimitives.drawRoundedRectFilled(shapes, ex, ey, emblemSize, emblemSize, emblemSize * 0.25f, scratchAccent)
+            scratchColor.set(GameUiPalette.BG_CANVAS).apply { a = fgAlpha }
+            GameUiPrimitives.drawRoundedRectFilled(shapes, ex + 3f, ey + 3f, emblemSize - 6f, emblemSize - 6f, emblemSize * 0.20f, scratchColor)
+            scratchColor.set(0.055f, 0.455f, 0.565f, fgAlpha)
+            GameUiPrimitives.drawRoundedRectFilled(shapes, ex + 6f, ey + 6f, (emblemSize - 12f) * 0.52f, emblemSize - 12f, 4f, scratchColor)
+            scratchColor.set(GameUiPalette.ACCENT_DANGER).apply { a = fgAlpha }
+            shapes.color = scratchColor
+            shapes.circle(cx + emblemSize * 0.20f, emblemY + emblemSize * 0.14f, emblemSize * 0.10f, 16)
+            scratchColor.set(GameUiPalette.TEXT_PRIMARY).apply { a = fgAlpha }
+            shapes.color = scratchColor
+            shapes.circle(cx, ey + 3f, emblemSize * 0.08f, 16)
+
+            // Sleek bottom progress track + fill
+            scratchColor.set(GameUiPalette.SURFACE_ELEVATED).apply { a = fgAlpha }
+            GameUiPrimitives.drawRoundedRectFilled(
+                shapes = shapes,
+                x = cx - barW * 0.5f,
+                y = barY,
+                w = barW,
+                h = barH,
+                radius = barH * 0.5f,
+                color = scratchColor,
+            )
+            val fillW = (barW * progress.coerceIn(0f, 1f)).coerceAtLeast(if (progress > 0f) barH else 0f)
+            if (fillW > 0f) {
+                scratchAccent.set(GameUiPalette.ACCENT_PRIMARY).apply { a = fgAlpha }
+                GameUiPrimitives.drawRoundedRectFilled(
+                    shapes = shapes,
+                    x = cx - barW * 0.5f,
+                    y = barY,
+                    w = fillW,
+                    h = barH,
+                    radius = barH * 0.5f,
+                    color = scratchAccent,
+                )
+            }
+        }
+        shapes.end()
+
+        if (fgAlpha <= 0.001f) return
+
+        val logoTexture = loadHappyPuppyLogoIfAvailable()
+        scratchTextPrimary.set(GameUiPalette.TEXT_PRIMARY).apply { a = fgAlpha }
+        scratchTextSecondary.set(GameUiPalette.TEXT_SECONDARY).apply { a = fgAlpha }
+
+        batch.begin()
+        if (logoTexture != null) {
+            val aspect = logoTexture.width.toFloat() / logoTexture.height.coerceAtLeast(1).toFloat()
+            val drawW = 216f * scale
+            val drawH = drawW / aspect
+            batch.setColor(1f, 1f, 1f, fgAlpha)
+            batch.draw(logoTexture, cx - drawW * 0.5f, mascotY - drawH * 0.5f, drawW, drawH)
+            batch.setColor(1f, 1f, 1f, 1f)
+        }
+
+        GameUiPrimitives.drawCenteredText(
+            batch, font, glyphLayout, "HAPPY PUPPY APPS", cx, studioTitleY, 1.55f, scratchTextPrimary,
+        )
+        GameUiPrimitives.drawCenteredText(
+            batch, font, glyphLayout, "PRESENTS", cx, presentsY, 0.86f, scratchTextSecondary,
+        )
+        GameUiPrimitives.drawCenteredText(
+            batch, font, glyphLayout, "ZONECAPTURE", cx, gameTitleY, 2.10f, scratchTextPrimary,
+        )
+        GameUiPrimitives.drawCenteredText(
+            batch, font, glyphLayout, "CARVE TERRITORY. DODGE THE ORBS.", cx, taglineY, 0.90f, scratchTextSecondary,
+        )
+        GameUiPrimitives.drawCenteredText(
+            batch, font, glyphLayout, "TAP ANYWHERE TO SKIP", cx, skipHintY, 0.82f, scratchTextSecondary,
+        )
+        batch.end()
+
+        font.data.setScale(1f)
+        font.color = Color.WHITE
+    }
+
+    private fun loadHappyPuppyLogoIfAvailable(): Texture? {
+        if (!happyPuppyLogoChecked) {
+            happyPuppyLogoChecked = true
+            val file = Gdx.files?.internal("images/happy_puppy_logo.png")
+            if (file != null && file.exists()) {
+                happyPuppyLogo = Texture(file).apply {
+                    setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear)
+                }
+            }
+        }
+        return happyPuppyLogo
+    }
 
     private fun ensureFontTabularDigits(font: BitmapFont) {
         if (configuredFont !== font) {
@@ -1147,12 +1321,18 @@ class UiOverlayRenderer : Disposable {
 
         drawButtonText(batch, font, "BACK", uiLayout.aboutBottomBackRect, 1.05f, GameUiPalette.TEXT_PRIMARY)
 
-        // HappyPuppyApps Colophon Footer
+        // HappyPuppyApps Colophon Footer (logo + studio name + copyright at bottom of About)
+        val logoTexture = loadHappyPuppyLogoIfAvailable()
+        if (logoTexture != null) {
+            val logoRect = uiLayout.aboutColophonLogoRect
+            batch.setColor(1f, 1f, 1f, 1f)
+            batch.draw(logoTexture, logoRect.x, logoRect.y, logoRect.w, logoRect.h)
+        }
         GameUiPrimitives.drawCenteredText(
-            batch, font, glyphLayout, "HappyPuppyApps", cx, uiLayout.safeBottom + 46f, 1.05f, GameUiPalette.TEXT_PRIMARY
+            batch, font, glyphLayout, "HappyPuppyApps", cx, uiLayout.safeBottom + 44f, 1.05f, GameUiPalette.TEXT_PRIMARY
         )
         GameUiPrimitives.drawCenteredText(
-            batch, font, glyphLayout, "(c) 2026 HappyPuppyApps", cx, uiLayout.safeBottom + 24f, 0.88f, GameUiPalette.TEXT_SECONDARY
+            batch, font, glyphLayout, "(c) 2026 HappyPuppyApps", cx, uiLayout.safeBottom + 22f, 0.88f, GameUiPalette.TEXT_SECONDARY
         )
         batch.end()
     }
