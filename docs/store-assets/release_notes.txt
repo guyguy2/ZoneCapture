@@ -1,3 +1,2 @@
-What's new in 1.0.2:
-- Added a zero-flash dark Android 12+ startup splash screen and brief tap-to-skip Happy Puppy Apps & ZoneCapture intro (honors Reduced Motion)
-- Added the Happy Puppy Apps logo to the bottom of the About screen
+What's new in 1.1.0:
+- Upgraded to 16-bit pixel-art sprites, 4 sector backdrops, animated FX, and chiptune background music
