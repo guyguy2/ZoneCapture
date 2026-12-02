@@ -7,4 +7,6 @@ KEY FEATURES
 - Two mobile-first control modes: swipe anywhere on screen for rapid multi-turn carving, or switch to the full-width bottom touch pad with a responsive centered directional indicator.
 - Escalating challenge: choose Easy, Normal, or Hard difficulty with faster orbs, denser boards, and border-patrolling tracer enemies starting at Level 3.
 - Retro 16-bit audio and haptics: chiptune background music, synthesized arcade sound effects, and tactile feedback (each toggleable in Settings), plus a Reduced Motion accessibility option.
-- Lightweight and respectful: 100% offline, zero ads, zero tracking, zero accounts, and instant startup.
+
+100% OFFLINE & AD-FREE
+ZoneCapture: Neon Arcade works 100% offline with zero ads, zero tracking, zero accounts, and zero internet permission required. Your high scores stay strictly on your device.
