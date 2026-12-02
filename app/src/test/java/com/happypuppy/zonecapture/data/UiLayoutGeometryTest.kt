@@ -45,6 +45,7 @@ class UiLayoutGeometryTest {
             "gameOverMainMenuRect" to layout.gameOverMainMenuRect,
             "subscreenBackRect" to layout.subscreenBackRect,
             "settingsSoundRow" to layout.settingsSoundRow,
+            "settingsMusicRow" to layout.settingsMusicRow,
             "settingsHapticsRow" to layout.settingsHapticsRow,
             "settingsDifficultyRow" to layout.settingsDifficultyRow,
             "settingsControlModeRow" to layout.settingsControlModeRow,
@@ -105,6 +106,8 @@ class UiLayoutGeometryTest {
         // Settings
         val (sndX, sndY) = centerOf(layout.settingsSoundRow)
         assertEquals(UiAction.ToggleSound, routeTouchDown(layout, sndX, sndY, ScreenRoute.SETTINGS, GamePhase.READY))
+        val (musX, musY) = centerOf(layout.settingsMusicRow)
+        assertEquals(UiAction.ToggleMusic, routeTouchDown(layout, musX, musY, ScreenRoute.SETTINGS, GamePhase.READY))
         val (hapX, hapY) = centerOf(layout.settingsHapticsRow)
         assertEquals(UiAction.ToggleHaptics, routeTouchDown(layout, hapX, hapY, ScreenRoute.SETTINGS, GamePhase.READY))
         val (sdiffX, sdiffY) = centerOf(layout.settingsDifficultyRow)
@@ -150,6 +153,7 @@ class UiLayoutGeometryTest {
             // All interactive rows + bottom button meet >= 48u touch target floor
             val rows = listOf(
                 "settingsSoundRow" to layout.settingsSoundRow,
+                "settingsMusicRow" to layout.settingsMusicRow,
                 "settingsHapticsRow" to layout.settingsHapticsRow,
                 "settingsDifficultyRow" to layout.settingsDifficultyRow,
                 "settingsControlModeRow" to layout.settingsControlModeRow,

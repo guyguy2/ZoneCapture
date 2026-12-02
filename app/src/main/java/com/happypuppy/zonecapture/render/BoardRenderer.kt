@@ -23,26 +23,38 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.pow
+import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * GPU-cached dark-neon playfield and VFX renderer.
- * Rebuilds the offscreen board Pixmap -> Texture only when [ZoneGrid.version] changes (P1-2),
- * and renders pulsing trails, orb motion tails, rotating spiky tracers, claim-waves,
- * burst particles, floating combo text, danger warning pulses, and damped camera shake.
+ * 16-bit SNES/Neo-Geo arcade playfield and VFX renderer.
+ * - Renders full-bleed cover-aspect SectorTheme backdrops.
+ * - Maintains a 320x480 (8px/cell) offscreen Pixmap -> Texture updated incrementally on dirty cells
+ *   with tiled 16-bit metallic claimed panels, raised bevel coastlines, and riveted border blocks.
+ * - Animates multi-frame sprites for the plasma-cutter ship, bouncing orbs (with squash-and-stretch
+ *   and motion ghosts), rotating buzzsaw tracers, and pooled 3-frame burst explosions.
  */
-class BoardRenderer : Disposable {
+class BoardRenderer(
+    private val sprites: ZoneSprites? = null,
+) : Disposable {
     private var boardPixmap: Pixmap? = null
     private var boardTexture: Texture? = null
     private var cachedGridVersion: Long = -1L
+    private var cachedSector: SectorTheme? = null
     private var cachedW: Int = -1
     private var cachedH: Int = -1
+    private var forceFullBoardRedraw: Boolean = true
+    private var prevCells: ByteArray = ByteArray(0)
+    private var dirtyCells: BooleanArray = BooleanArray(0)
 
     private var elapsedTime: Float = 0f
     private var tracerAngle: Float = 0f
+    private var playerVisualAngle: Float = 0f
+    private var trailSparkTimer: Float = 0f
     private var trauma: Float = 0f
     private var hitStopTimer: Float = 0f
     private var dangerBoost: Float = 0f
@@ -51,6 +63,7 @@ class BoardRenderer : Disposable {
 
     private val scratchColor = Color()
     private val scratchColor2 = Color()
+    private val scratchSectorAccent = Color()
     private val glyphLayout = GlyphLayout()
 
     private val claimWaves = Array(MAX_CLAIM_WAVES) { ClaimWave() }
@@ -58,6 +71,9 @@ class BoardRenderer : Disposable {
 
     private val shockwaves = Array(MAX_SHOCKWAVES) { Shockwave() }
     private var nextShockwaveSlot = 0
+
+    private val spriteEffects = Array(MAX_SPRITE_EFFECTS) { SpriteEffect() }
+    private var nextSpriteEffectSlot = 0
 
     private val particles = Array(MAX_PARTICLES) { Particle() }
     private var nextParticleSlot = 0
@@ -78,11 +94,17 @@ class BoardRenderer : Disposable {
         events: List<SimEvent>,
         dt: Float,
         reducedMotion: Boolean,
+        worldW: Float = layout.originX * 2f + layout.boardWidth,
+        worldH: Float = layout.originY + layout.boardHeight + 84f,
+        fontScaleFactor: Float = 1f,
     ): Pair<Float, Float> {
         val clampedDt = dt.coerceIn(0f, 0.05f)
         elapsedTime += clampedDt
 
-        ingestEvents(events, layout, sim.grid, reducedMotion)
+        val sector = SectorTheme.forLevel(sim.level)
+        loadSectorAccent(sector, scratchSectorAccent)
+
+        ingestEvents(events, layout, sim.grid, scratchSectorAccent, reducedMotion)
 
         val effectDt: Float
         if (hitStopTimer > 0f && !reducedMotion) {
@@ -94,12 +116,13 @@ class BoardRenderer : Disposable {
         }
 
         if (!reducedMotion) {
-            tracerAngle += effectDt * 4.2f
+            tracerAngle += effectDt * 5.2f
             if (tracerAngle > TWO_PI) tracerAngle -= TWO_PI
         }
         dangerBoost = (dangerBoost - clampedDt * 2.2f).coerceAtLeast(0f)
         impactFlashAlpha = (impactFlashAlpha - clampedDt * 2.4f).coerceAtLeast(0f)
 
+        updatePlayerVisualState(sim, layout, effectDt, reducedMotion)
         stepEffects(effectDt)
 
         val shakeOffset = stepShake(clampedDt, reducedMotion)
@@ -112,54 +135,86 @@ class BoardRenderer : Disposable {
             orbHistories.clear()
         }
 
-        // 1. Cached offscreen grid texture (1 quad draw call).
-        ensureBoardTexture(sim.grid)
+        // Pass 1: Full-bleed 16-bit sector backdrop + cached 320x480 16-bit board texture.
+        ensureBoardTexture(sim.grid, sector)
+        val bgTex = sprites?.backdropFor(sector)
         val texture = boardTexture
-        if (texture != null) {
+        if (bgTex != null || texture != null) {
             batch.begin()
-            batch.color = Color.WHITE
-            batch.draw(texture, ox, oy, layout.boardWidth, layout.boardHeight)
+            if (bgTex != null) {
+                drawBackdropCover(batch, bgTex, worldW, worldH, tint = 0.85f)
+            }
+            if (texture != null) {
+                batch.setColor(1f, 1f, 1f, 1f)
+                batch.draw(texture, ox, oy, layout.boardWidth, layout.boardHeight)
+            }
             batch.end()
         }
 
         // Re-enable GL_BLEND after SpriteBatch.end() before translucent ShapeRenderer draws.
         enableAlphaBlend()
 
-        // 2. Subtle structural inner grid lines and outer neon frame.
+        // Pass 2: Subtle structural grid lines, claim waves, plasma trail, shockwaves & entity halos.
         drawGridLines(shapes, layout, ox, oy)
 
-        // 3. Translucent filled effects, trail ribbon, entities, particles, danger & flash overlays.
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        drawClaimWaves(shapes, layout, ox, oy, reducedMotion)
-        drawActiveTrail(shapes, layout, sim, ox, oy, reducedMotion)
+        drawClaimWaves(shapes, layout, scratchSectorAccent, ox, oy, reducedMotion)
+        drawActiveTrail(shapes, layout, sim, scratchSectorAccent, ox, oy, reducedMotion)
         drawShockwaves(shapes, layout, ox, oy)
-        drawEnemies(shapes, layout, sim.enemies, ox, oy, reducedMotion)
-        drawPlayerCursor(shapes, layout, sim, ox, oy, reducedMotion)
+        drawEntityAuras(shapes, layout, sim, ox, oy, reducedMotion)
+        shapes.end()
+
+        // Pass 3: Animated 16-bit entity sprites & pooled 3-frame burst explosions.
+        var missingPlayerSprite = false
+        var missingOrbSprite = false
+        var missingTracerSprite = false
+        batch.begin()
+        if (!drawEnemySprites(batch, layout, sim.enemies, ox, oy, reducedMotion)) {
+            missingOrbSprite = true
+            missingTracerSprite = true
+        }
+        if (!drawPlayerSprite(batch, layout, sim, ox, oy, reducedMotion)) {
+            missingPlayerSprite = true
+        }
+        drawSpriteEffects(batch, ox, oy)
+        batch.setColor(1f, 1f, 1f, 1f)
+        batch.end()
+
+        // Pass 4: Fallback vectors (if any sprite missing), pooled particles, danger vignette, impact flash & neon bezel.
+        enableAlphaBlend()
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        if (missingOrbSprite || missingTracerSprite) {
+            drawFallbackEnemies(shapes, layout, sim.enemies, ox, oy, reducedMotion)
+        }
+        if (missingPlayerSprite) {
+            drawPlayerCursor(shapes, layout, sim, ox, oy, reducedMotion)
+        }
         drawParticles(shapes, ox, oy)
         drawDangerVignette(shapes, layout, sim, ox, oy, reducedMotion)
         drawImpactFlash(shapes, layout, ox, oy)
         shapes.end()
 
-        // 4. Crisp neon border outline around the playfield.
-        drawBoardOutline(shapes, layout, sim, ox, oy, reducedMotion)
+        drawBoardOutline(shapes, layout, sim, scratchSectorAccent, ox, oy, reducedMotion)
 
-        // 5. Floating combo / score popup text.
-        drawFloatingTexts(batch, font, ox, oy)
+        // Pass 5: Floating combo / score popup text.
+        drawFloatingTexts(batch, font, ox, oy, fontScaleFactor)
 
-        // Ensure GL_BLEND stays enabled for downstream ShapeRenderer callers (e.g., D-Pad overlay).
         enableAlphaBlend()
-
         return shakeOffset
     }
 
     fun resetEffects() {
         cachedGridVersion = -1L
+        forceFullBoardRedraw = true
+        playerVisualAngle = 0f
+        trailSparkTimer = 0f
         trauma = 0f
         hitStopTimer = 0f
         dangerBoost = 0f
         impactFlashAlpha = 0f
         for (w in claimWaves) w.active = false
         for (s in shockwaves) s.active = false
+        for (e in spriteEffects) e.active = false
         for (p in particles) p.active = false
         for (t in floatingTexts) t.active = false
         orbHistories.clear()
@@ -169,6 +224,7 @@ class BoardRenderer : Disposable {
         boardTexture?.dispose()
         boardTexture = null
         cachedGridVersion = -1L
+        forceFullBoardRedraw = true
     }
 
     override fun dispose() {
@@ -178,10 +234,48 @@ class BoardRenderer : Disposable {
         boardPixmap = null
     }
 
+    private fun updatePlayerVisualState(
+        sim: ZoneSimulation,
+        layout: BoardLayout,
+        effectDt: Float,
+        reducedMotion: Boolean,
+    ) {
+        val targetAngle = SpriteAnimMath.headingDegreesFor(sim.player.direction)
+        if (sim.phase == GamePhase.READY || reducedMotion) {
+            playerVisualAngle = targetAngle
+        } else if (sim.player.direction != Direction.NONE) {
+            playerVisualAngle = SpriteAnimMath.stepAngleDegrees(
+                currentDeg = playerVisualAngle,
+                targetDeg = targetAngle,
+                maxDeltaDeg = 720f * effectDt,
+            )
+        }
+
+        if (sim.phase == GamePhase.PLAYING &&
+            sim.player.trail.isNotEmpty() &&
+            sim.player.direction != Direction.NONE &&
+            !reducedMotion
+        ) {
+            trailSparkTimer += effectDt
+            if (trailSparkTimer >= 0.035f) {
+                trailSparkTimer = 0f
+                val cs = layout.cellSize
+                val fx = sim.player.direction.dx.toFloat()
+                val fy = -sim.player.direction.dy.toFloat()
+                val px = (sim.player.position.x + 0.5f) * cs - fx * cs * 0.75f
+                val py = (layout.gridHeight - 0.5f - sim.player.position.y) * cs - fy * cs * 0.75f
+                spawnDirectionalSpark(px, py, -fx, -fy, cs)
+            }
+        } else {
+            trailSparkTimer = 0f
+        }
+    }
+
     private fun ingestEvents(
         events: List<SimEvent>,
         layout: BoardLayout,
         grid: ZoneGrid,
+        sectorAccent: Color,
         reducedMotion: Boolean,
     ) {
         for (i in events.indices) {
@@ -194,14 +288,15 @@ class BoardRenderer : Disposable {
 
                     if (isBig) {
                         val ringRadius = (sqrt(event.capturedCells.size.toFloat()) * 1.1f).coerceIn(5f, 18f) * layout.cellSize
-                        spawnShockwave(cx, cy, ringRadius, 0.48f, COLOR_ACCENT_CYAN)
+                        spawnShockwave(cx, cy, ringRadius, 0.48f, sectorAccent)
+                        spawnSpriteEffect(cx, cy, layout.cellSize * 6.5f, 0.34f, sectorAccent)
                         val count = if (reducedMotion) 8 else 28
-                        spawnBurst(cx, cy, count, layout.cellSize * 12f, COLOR_ACCENT_CYAN, COLOR_ACCENT_EMERALD)
+                        spawnBurst(cx, cy, count, layout.cellSize * 12f, sectorAccent, COLOR_TEXT_GOLD)
                         if (!reducedMotion && (event.percentGain >= 14 || event.comboMultiplier >= 2f)) {
                             addTrauma(0.24f)
                         }
                     } else if (!reducedMotion && event.capturedCells.isNotEmpty()) {
-                        spawnBurst(cx, cy, 8, layout.cellSize * 7f, COLOR_ACCENT_CYAN, COLOR_ACCENT_EMERALD)
+                        spawnBurst(cx, cy, 8, layout.cellSize * 7f, sectorAccent, COLOR_ACCENT_EMERALD)
                     }
 
                     val label = if (event.comboMultiplier > 1.05f) {
@@ -213,7 +308,7 @@ class BoardRenderer : Disposable {
                     val textColor = if (isBig) COLOR_TEXT_GOLD else COLOR_TEXT_CYAN
                     spawnFloatingText(
                         text = label,
-                        localX = cx.coerceIn(64f, layout.boardWidth - 64f),
+                        localX = cx.coerceIn(68f, layout.boardWidth - 68f),
                         localY = cy.coerceIn(28f, layout.boardHeight - 36f),
                         scale = if (isBig) 1.25f else 1.05f,
                         color = textColor,
@@ -230,6 +325,7 @@ class BoardRenderer : Disposable {
                     val ix = event.impactPoint.x * layout.cellSize
                     val iy = (layout.gridHeight - event.impactPoint.y) * layout.cellSize
                     spawnShockwave(ix, iy, layout.cellSize * 10f, 0.42f, COLOR_ORB)
+                    spawnSpriteEffect(ix, iy, layout.cellSize * 7.8f, 0.38f, COLOR_ORB)
                     spawnBurst(
                         ix,
                         iy,
@@ -253,13 +349,16 @@ class BoardRenderer : Disposable {
                     val cx = layout.boardWidth * 0.5f
                     val cy = layout.boardHeight * 0.5f
                     spawnShockwave(cx, cy, layout.boardWidth * 0.65f, 0.62f, COLOR_ACCENT_EMERALD)
+                    spawnSpriteEffect(cx, cy, layout.cellSize * 9.0f, 0.42f, COLOR_ACCENT_EMERALD)
+                    spawnSpriteEffect(cx * 0.55f, cy * 1.25f, layout.cellSize * 6.5f, 0.38f, COLOR_TEXT_GOLD)
+                    spawnSpriteEffect(cx * 1.45f, cy * 0.75f, layout.cellSize * 6.5f, 0.38f, sectorAccent)
                     spawnBurst(
                         cx,
                         cy,
                         if (reducedMotion) 10 else 42,
                         layout.cellSize * 18f,
                         COLOR_ACCENT_EMERALD,
-                        COLOR_ACCENT_CYAN,
+                        COLOR_TEXT_GOLD,
                     )
                     if (!reducedMotion) {
                         addTrauma(0.45f)
@@ -284,56 +383,162 @@ class BoardRenderer : Disposable {
         }
     }
 
-    private fun ensureBoardTexture(grid: ZoneGrid) {
-        if (boardPixmap == null || cachedW != grid.width || cachedH != grid.height) {
+    private fun drawBackdropCover(
+        batch: SpriteBatch,
+        tex: Texture,
+        worldW: Float,
+        worldH: Float,
+        tint: Float,
+    ) {
+        val scale = max(worldW / tex.width.toFloat(), worldH / tex.height.toFloat())
+        val drawW = tex.width * scale
+        val drawH = tex.height * scale
+        val drawX = (worldW - drawW) * 0.5f
+        val drawY = (worldH - drawH) * 0.5f
+        batch.setColor(tint, tint, tint, 1f)
+        batch.draw(tex, drawX, drawY, drawW, drawH)
+        batch.setColor(1f, 1f, 1f, 1f)
+    }
+
+    private fun ensureBoardTexture(grid: ZoneGrid, sector: SectorTheme) {
+        val w = grid.width
+        val h = grid.height
+        val total = w * h
+
+        if (boardPixmap == null || cachedW != w || cachedH != h) {
             boardTexture?.dispose()
             boardTexture = null
             boardPixmap?.dispose()
-            boardPixmap = Pixmap(grid.width, grid.height, Pixmap.Format.RGBA8888)
-            cachedW = grid.width
-            cachedH = grid.height
+            boardPixmap = Pixmap(w * CELL_PX, h * CELL_PX, Pixmap.Format.RGBA8888)
+            cachedW = w
+            cachedH = h
+            prevCells = ByteArray(total)
+            dirtyCells = BooleanArray(total)
             cachedGridVersion = -1L
+            forceFullBoardRedraw = true
         }
 
         val pixmap = boardPixmap ?: return
         var texture = boardTexture
         if (texture == null) {
-            texture = Texture(PixmapTextureData(pixmap, null, false, false, true)).apply {
+            val created = Texture(PixmapTextureData(pixmap, null, false, false, true)).apply {
                 setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
             }
-            boardTexture = texture
+            boardTexture = created
+            texture = created
             cachedGridVersion = -1L
+            forceFullBoardRedraw = true
         }
 
-        if (cachedGridVersion == grid.version) return
+        if (!forceFullBoardRedraw && cachedGridVersion == grid.version && cachedSector == sector) {
+            return
+        }
 
-        val w = grid.width
-        val h = grid.height
+        val fullRedraw = forceFullBoardRedraw || cachedSector != sector || prevCells.size != total
+        if (fullRedraw) {
+            dirtyCells.fill(true)
+        } else {
+            dirtyCells.fill(false)
+            for (y in 0 until h) {
+                val row = y * w
+                for (x in 0 until w) {
+                    val idx = row + x
+                    if (grid.cells[idx] != prevCells[idx]) {
+                        dirtyCells[idx] = true
+                        if (x > 0) dirtyCells[idx - 1] = true
+                        if (x + 1 < w) dirtyCells[idx + 1] = true
+                        if (y > 0) dirtyCells[idx - w] = true
+                        if (y + 1 < h) dirtyCells[idx + w] = true
+                    }
+                }
+            }
+        }
+
+        val tilePixmap = sprites?.claimedTileFor(sector)
+        val dotRgba = (sector.borderRgba and 0xFFFFFF00.toInt()) or 0x55
+        pixmap.blending = Pixmap.Blending.None
+
         for (y in 0 until h) {
+            val row = y * w
+            val py = y * CELL_PX
             for (x in 0 until w) {
-                val cell = grid.get(x, y)
-                val rgba = when (cell) {
-                    CellType.UNCLAIMED -> RGBA_UNCLAIMED
-                    CellType.BORDER -> RGBA_BORDER
-                    CellType.TRAIL -> RGBA_TRAIL_BASE
+                val idx = row + x
+                if (!dirtyCells[idx]) continue
+                dirtyCells[idx] = false
+                val px = x * CELL_PX
+
+                when (grid.get(x, y)) {
+                    CellType.UNCLAIMED -> {
+                        pixmap.setColor(sector.unclaimedRgba)
+                        pixmap.fillRectangle(px, py, CELL_PX, CELL_PX)
+                        if (x % 5 == 0 && y % 5 == 0) {
+                            pixmap.drawPixel(px + 3, py + 3, dotRgba)
+                        }
+                    }
+
+                    CellType.BORDER -> {
+                        pixmap.setColor(sector.borderRgba)
+                        pixmap.fillRectangle(px, py, CELL_PX, CELL_PX)
+                        pixmap.setColor(sector.highlightRgba)
+                        pixmap.drawLine(px, py, px + CELL_PX - 1, py)
+                        pixmap.drawLine(px, py, px, py + CELL_PX - 1)
+                        pixmap.setColor(sector.bevelDarkRgba)
+                        pixmap.drawLine(px, py + CELL_PX - 1, px + CELL_PX - 1, py + CELL_PX - 1)
+                        pixmap.drawLine(px + CELL_PX - 1, py, px + CELL_PX - 1, py + CELL_PX - 1)
+                        if ((x + y) % 2 == 0) {
+                            pixmap.setColor(sector.highlightRgba)
+                            pixmap.fillRectangle(px + 3, py + 3, 2, 2)
+                        }
+                    }
+
+                    CellType.TRAIL -> {
+                        pixmap.setColor(RGBA_TRAIL_BASE)
+                        pixmap.fillRectangle(px, py, CELL_PX, CELL_PX)
+                    }
+
                     CellType.CLAIMED -> {
-                        val isCoastline =
-                            isUnclaimedOrTrail(grid, x - 1, y) ||
-                                isUnclaimedOrTrail(grid, x + 1, y) ||
-                                isUnclaimedOrTrail(grid, x, y - 1) ||
-                                isUnclaimedOrTrail(grid, x, y + 1)
-                        when {
-                            isCoastline -> RGBA_CLAIMED_BEVEL
-                            (x % 4 == 0 || y % 4 == 0) -> RGBA_CLAIMED_GRID
-                            else -> RGBA_CLAIMED_FILL
+                        if (tilePixmap != null) {
+                            val srcX = px % tilePixmap.width
+                            val srcY = py % tilePixmap.height
+                            pixmap.drawPixmap(tilePixmap, px, py, srcX, srcY, CELL_PX, CELL_PX)
+                        } else {
+                            pixmap.setColor(sector.borderRgba)
+                            pixmap.fillRectangle(px, py, CELL_PX, CELL_PX)
+                        }
+
+                        // Raised 16-bit SNES bevel coastline against unclaimed/trail cells.
+                        if (isUnclaimedOrTrail(grid, x, y - 1)) {
+                            pixmap.setColor(sector.highlightRgba)
+                            pixmap.drawLine(px, py, px + CELL_PX - 1, py)
+                            pixmap.setColor(sector.accentRimRgba)
+                            pixmap.drawLine(px, py + 1, px + CELL_PX - 1, py + 1)
+                        }
+                        if (isUnclaimedOrTrail(grid, x - 1, y)) {
+                            pixmap.setColor(sector.highlightRgba)
+                            pixmap.drawLine(px, py, px, py + CELL_PX - 1)
+                        }
+                        if (isUnclaimedOrTrail(grid, x, y + 1)) {
+                            pixmap.setColor(sector.bevelDarkRgba)
+                            pixmap.drawLine(px, py + CELL_PX - 1, px + CELL_PX - 1, py + CELL_PX - 1)
+                            pixmap.setColor(sector.accentRimRgba)
+                            pixmap.drawLine(px, py + CELL_PX - 2, px + CELL_PX - 1, py + CELL_PX - 2)
+                        }
+                        if (isUnclaimedOrTrail(grid, x + 1, y)) {
+                            pixmap.setColor(sector.bevelDarkRgba)
+                            pixmap.drawLine(px + CELL_PX - 1, py, px + CELL_PX - 1, py + CELL_PX - 1)
+                            pixmap.setColor(sector.accentRimRgba)
+                            pixmap.drawLine(px + CELL_PX - 2, py, px + CELL_PX - 2, py + CELL_PX - 1)
                         }
                     }
                 }
-                pixmap.drawPixel(x, y, rgba)
             }
         }
+
+        grid.cells.copyInto(prevCells)
         texture.load(texture.textureData)
         cachedGridVersion = grid.version
+        cachedSector = sector
+        forceFullBoardRedraw = false
     }
 
     private fun isUnclaimedOrTrail(grid: ZoneGrid, x: Int, y: Int): Boolean {
@@ -368,6 +573,7 @@ class BoardRenderer : Disposable {
     private fun drawClaimWaves(
         shapes: ShapeRenderer,
         layout: BoardLayout,
+        sectorAccent: Color,
         ox: Float,
         oy: Float,
         reducedMotion: Boolean,
@@ -390,7 +596,7 @@ class BoardRenderer : Disposable {
                 val cy = oy + (gh - 1 - gy) * cs
 
                 if (reducedMotion) {
-                    scratchColor.set(COLOR_ACCENT_CYAN)
+                    scratchColor.set(sectorAccent)
                     scratchColor.a = fade * 0.30f
                     shapes.color = scratchColor
                     shapes.rect(cx, cy, cs, cs)
@@ -401,7 +607,7 @@ class BoardRenderer : Disposable {
                     val crestAlpha = band * fade * 0.65f
                     val totalAlpha = (baseAlpha + crestAlpha).coerceIn(0f, 0.85f)
                     if (totalAlpha > 0.01f) {
-                        scratchColor.set(COLOR_ACCENT_CYAN)
+                        scratchColor.set(sectorAccent)
                         if (band > 0.45f) {
                             scratchColor.lerp(Color.WHITE, (band - 0.45f) * 1.4f)
                         }
@@ -418,6 +624,7 @@ class BoardRenderer : Disposable {
         shapes: ShapeRenderer,
         layout: BoardLayout,
         sim: ZoneSimulation,
+        sectorAccent: Color,
         ox: Float,
         oy: Float,
         reducedMotion: Boolean,
@@ -430,12 +637,12 @@ class BoardRenderer : Disposable {
         val cs = layout.cellSize
         val gh = layout.gridHeight
 
-        scratchColor.set(COLOR_TRAIL_GLOW).lerp(COLOR_ORB, danger * 0.85f)
-        scratchColor.a = 0.42f * pulse
+        scratchColor.set(sectorAccent).lerp(COLOR_ORB, danger * 0.85f)
+        scratchColor.a = 0.44f * pulse
         scratchColor2.set(COLOR_TRAIL_CORE).lerp(COLOR_WARN_BRIGHT, danger * 0.7f)
         scratchColor2.a = 0.96f
 
-        val outerWidth = cs * 0.72f
+        val outerWidth = cs * 0.74f
         val innerWidth = cs * 0.30f
         val outerR = outerWidth * 0.5f
         val innerR = innerWidth * 0.5f
@@ -480,9 +687,214 @@ class BoardRenderer : Disposable {
             shapes.rectLine(lx, ly, px, py, innerWidth)
         }
         shapes.circle(px, py, innerR, 8)
+
+        // Traveling plasma energy pulse nodes rushing along the trail toward the ship.
+        if (!reducedMotion && trail.size >= 2) {
+            val phase = (elapsedTime * 6.5f) % 4f
+            shapes.color = Color.WHITE
+            for (i in trail.indices) {
+                if (((i - phase.toInt()) and 3) == 0) {
+                    val p = trail[i]
+                    val nx = ox + (p.x + 0.5f) * cs
+                    val ny = oy + (gh - 0.5f - p.y) * cs
+                    shapes.circle(nx, ny, cs * 0.24f, 8)
+                }
+            }
+        }
     }
 
-    private fun drawEnemies(
+    private fun drawEntityAuras(
+        shapes: ShapeRenderer,
+        layout: BoardLayout,
+        sim: ZoneSimulation,
+        ox: Float,
+        oy: Float,
+        reducedMotion: Boolean,
+    ) {
+        val cs = layout.cellSize
+        val gh = layout.gridHeight
+
+        for (i in sim.enemies.indices) {
+            val enemy = sim.enemies[i]
+            val ex = ox + enemy.position.x * cs
+            val ey = oy + (gh - enemy.position.y) * cs
+            val er = (enemy.radius * cs).coerceAtLeast(cs * 0.42f)
+            if (enemy.type == EnemyType.ORB) {
+                scratchColor.set(COLOR_ORB)
+                scratchColor.a = 0.22f
+                shapes.color = scratchColor
+                shapes.circle(ex, ey, er * 1.9f, 16)
+            } else {
+                scratchColor.set(COLOR_TRACER)
+                scratchColor.a = 0.22f
+                shapes.color = scratchColor
+                shapes.circle(ex, ey, er * 1.85f, 16)
+            }
+        }
+
+        val px = ox + (sim.player.position.x + 0.5f) * cs
+        val py = oy + (gh - 0.5f - sim.player.position.y) * cs
+        val danger = if (sim.player.trail.isNotEmpty()) maxOf(sim.dangerProximity, dangerBoost) else 0f
+        val pulse = if (reducedMotion) 1f else 0.92f + 0.10f * sin(elapsedTime * 8f)
+        scratchColor.set(COLOR_ACCENT_CYAN).lerp(COLOR_ORB, danger * 0.75f)
+        scratchColor.a = (0.24f + danger * 0.18f)
+        shapes.color = scratchColor
+        shapes.circle(px, py, cs * 1.25f * pulse, 18)
+    }
+
+    private fun drawEnemySprites(
+        batch: SpriteBatch,
+        layout: BoardLayout,
+        enemies: List<EnemyState>,
+        ox: Float,
+        oy: Float,
+        reducedMotion: Boolean,
+    ): Boolean {
+        val sp = sprites ?: return false
+        val orbFrameCount = sp.orbFrames.size
+        val tracerFrameCount = sp.tracerFrames.size
+        if (orbFrameCount == 0 || tracerFrameCount == 0) return false
+
+        val cs = layout.cellSize
+        val gh = layout.gridHeight
+
+        for (i in enemies.indices) {
+            val enemy = enemies[i]
+            val ex = ox + enemy.position.x * cs
+            val ey = oy + (gh - enemy.position.y) * cs
+            val er = (enemy.radius * cs).coerceAtLeast(cs * 0.42f)
+
+            if (enemy.type == EnemyType.ORB) {
+                val frameIdx = if (reducedMotion) 0 else SpriteAnimMath.pingPongFrame(elapsedTime, 10f, orbFrameCount, enemy.id)
+                val tex = sp.orbFrames[frameIdx] ?: return false
+                val size = er * 2.85f
+
+                // Motion afterimage ghosts
+                val history = orbHistories[enemy.id]
+                if (history != null && history.count > 1 && !reducedMotion) {
+                    val step = if (history.count > 4) 2 else 1
+                    var k = 0
+                    while (k < history.count - 1) {
+                        val t = (k + 1).toFloat() / history.count.toFloat()
+                        val tx = ox + history.xs[k] * cs
+                        val ty = oy + (gh - history.ys[k]) * cs
+                        val gSize = size * (0.55f + 0.35f * t)
+                        batch.setColor(1f, 0.45f, 0.35f, t * 0.34f)
+                        batch.draw(tex, tx - gSize * 0.5f, ty - gSize * 0.5f, gSize, gSize)
+                        k += step
+                    }
+                }
+
+                val bFrac = if (!reducedMotion && history != null) (history.bounceTimer / BOUNCE_DURATION_SEC).coerceIn(0f, 1f) else 0f
+                val squashX = 1f + 0.24f * bFrac
+                val squashY = 1f - 0.20f * bFrac
+                val spinDir = if (enemy.velocity.x >= 0f) -1f else 1f
+                val rotDeg = if (reducedMotion) 0f else elapsedTime * 110f * spinDir
+
+                batch.setColor(1f, 1f, 1f, 1f)
+                drawCenteredRotatedScaled(batch, tex, ex, ey, size, squashX, squashY, rotDeg)
+            } else {
+                val frameIdx = if (reducedMotion) 0 else SpriteAnimMath.loopFrame(elapsedTime, 14f, tracerFrameCount, enemy.id)
+                val tex = sp.tracerFrames[frameIdx] ?: return false
+                val size = er * 2.90f
+                val rotDeg = if (reducedMotion) 0f else (tracerAngle * RAD_TO_DEG)
+                batch.setColor(1f, 1f, 1f, 1f)
+                drawCenteredRotatedScaled(batch, tex, ex, ey, size, 1f, 1f, rotDeg)
+            }
+        }
+        return true
+    }
+
+    private fun drawPlayerSprite(
+        batch: SpriteBatch,
+        layout: BoardLayout,
+        sim: ZoneSimulation,
+        ox: Float,
+        oy: Float,
+        reducedMotion: Boolean,
+    ): Boolean {
+        val sp = sprites ?: return false
+        val isMoving = sim.player.direction != Direction.NONE
+        val tex = if (isMoving) {
+            val idx = if (reducedMotion) 0 else SpriteAnimMath.loopFrame(elapsedTime, 12f, sp.playerThrustFrames.size)
+            sp.playerThrustFrames[idx] ?: sp.playerIdle
+        } else {
+            sp.playerIdle
+        } ?: return false
+
+        val cs = layout.cellSize
+        val px = ox + (sim.player.position.x + 0.5f) * cs
+        val py = oy + (layout.gridHeight - 0.5f - sim.player.position.y) * cs
+        val size = cs * 2.25f
+
+        val hoverScale = if (!isMoving && !reducedMotion) {
+            1f + 0.045f * sin(elapsedTime * 5f)
+        } else {
+            1f
+        }
+
+        val danger = if (sim.player.trail.isNotEmpty()) maxOf(sim.dangerProximity, dangerBoost) else 0f
+        if (danger > 0.35f) {
+            val flash = if (reducedMotion) 0.5f else 0.5f + 0.5f * sin(elapsedTime * 18f)
+            batch.setColor(1f, 1f - 0.45f * flash, 1f - 0.55f * flash, 1f)
+        } else {
+            batch.setColor(1f, 1f, 1f, 1f)
+        }
+
+        drawCenteredRotatedScaled(batch, tex, px, py, size, hoverScale, hoverScale, playerVisualAngle)
+        batch.setColor(1f, 1f, 1f, 1f)
+        return true
+    }
+
+    private fun drawSpriteEffects(batch: SpriteBatch, ox: Float, oy: Float) {
+        val frames = sprites?.burstFrames ?: return
+        if (frames.isEmpty()) return
+        for (i in spriteEffects.indices) {
+            val fx = spriteEffects[i]
+            if (!fx.active) continue
+            val t = (fx.age / fx.duration).coerceIn(0f, 1f)
+            val idx = (t * frames.size).toInt().coerceIn(0, frames.size - 1)
+            val tex = frames[idx] ?: continue
+            val scale = 0.55f + 0.65f * t
+            val size = fx.maxSize * scale
+            val alpha = if (t < 0.72f) 1f else ((1f - t) / 0.28f).coerceIn(0f, 1f)
+            batch.setColor(fx.color.r, fx.color.g, fx.color.b, alpha)
+            batch.draw(tex, ox + fx.localX - size * 0.5f, oy + fx.localY - size * 0.5f, size, size)
+        }
+    }
+
+    private fun drawCenteredRotatedScaled(
+        batch: SpriteBatch,
+        tex: Texture,
+        cx: Float,
+        cy: Float,
+        size: Float,
+        scaleX: Float,
+        scaleY: Float,
+        angleDeg: Float,
+    ) {
+        val half = size * 0.5f
+        batch.draw(
+            tex,
+            cx - half,
+            cy - half,
+            half,
+            half,
+            size,
+            size,
+            scaleX,
+            scaleY,
+            angleDeg,
+            0,
+            0,
+            tex.width,
+            tex.height,
+            false,
+            false,
+        )
+    }
+
+    private fun drawFallbackEnemies(
         shapes: ShapeRenderer,
         layout: BoardLayout,
         enemies: List<EnemyState>,
@@ -519,7 +931,6 @@ class BoardRenderer : Disposable {
         oy: Float,
         reducedMotion: Boolean,
     ) {
-        // Motion tail history.
         val history = orbHistories[id]
         if (history != null && history.count > 1 && !reducedMotion) {
             for (k in 0 until history.count - 1) {
@@ -532,21 +943,8 @@ class BoardRenderer : Disposable {
                 shapes.circle(tx, ty, er * (0.30f + 0.48f * t), 10)
             }
         }
-
-        // Soft outer magenta/coral neon glow.
-        scratchColor.set(COLOR_ORB)
-        scratchColor.a = 0.20f
-        shapes.color = scratchColor
-        shapes.circle(ex, ey, er * 1.85f, 18)
-
-        scratchColor.a = 0.46f
-        shapes.color = scratchColor
-        shapes.circle(ex, ey, er * 1.28f, 16)
-
-        // Core body and hot highlight.
         shapes.color = COLOR_ORB
         shapes.circle(ex, ey, er, 16)
-
         shapes.color = COLOR_ORB_CORE
         shapes.circle(ex, ey, er * 0.44f, 12)
     }
@@ -558,17 +956,10 @@ class BoardRenderer : Disposable {
         er: Float,
         reducedMotion: Boolean,
     ) {
-        // Outer amber aura.
-        scratchColor.set(COLOR_TRACER)
-        scratchColor.a = 0.24f
-        shapes.color = scratchColor
-        shapes.circle(ex, ey, er * 1.75f, 16)
-
         val baseAngle = if (reducedMotion) 0f else tracerAngle
         val outerR = er * 1.38f
         val innerR = er * 0.56f
 
-        // 6 rotating amber spikes.
         shapes.color = COLOR_TRACER
         for (k in 0 until 6) {
             val a = baseAngle + k * (TWO_PI / 6f)
@@ -580,24 +971,8 @@ class BoardRenderer : Disposable {
             val rightY = ey + sin(a + 0.36f) * innerR
             shapes.triangle(tipX, tipY, leftX, leftY, rightX, rightY)
         }
-
-        // Inner counter-rotating diamond core.
-        val coreAngle = -baseAngle * 0.7f
-        val coreR = er * 0.72f
-        val ax = ex + cos(coreAngle) * coreR
-        val ay = ey + sin(coreAngle) * coreR
-        val bx = ex + cos(coreAngle + HALF_PI) * coreR
-        val by = ey + sin(coreAngle + HALF_PI) * coreR
-        val cx = ex - cos(coreAngle) * coreR
-        val cy = ey - sin(coreAngle) * coreR
-        val dx = ex - cos(coreAngle + HALF_PI) * coreR
-        val dy = ey - sin(coreAngle + HALF_PI) * coreR
         shapes.color = COLOR_TRACER_CORE
-        shapes.triangle(ax, ay, bx, by, cx, cy)
-        shapes.triangle(ax, ay, cx, cy, dx, dy)
-
-        shapes.color = COLOR_ORB
-        shapes.circle(ex, ey, er * 0.28f, 10)
+        shapes.circle(ex, ey, er * 0.48f, 12)
     }
 
     private fun drawPlayerCursor(
@@ -621,7 +996,6 @@ class BoardRenderer : Disposable {
 
         val dir = sim.player.direction
         if (dir == Direction.NONE) {
-            // Crisp neon diamond.
             shapes.color = COLOR_ACCENT_CYAN
             shapes.triangle(px, py + r * 1.05f, px - r * 1.05f, py, px, py - r * 1.05f)
             shapes.triangle(px, py + r * 1.05f, px, py - r * 1.05f, px + r * 1.05f, py)
@@ -631,7 +1005,6 @@ class BoardRenderer : Disposable {
             shapes.triangle(px, py + ir, px - ir, py, px, py - ir)
             shapes.triangle(px, py + ir, px, py - ir, px + ir, py)
         } else {
-            // Forward vector in Y-up world coordinates (grid dy=-1 is +Y upward).
             val fx = dir.dx.toFloat()
             val fy = -dir.dy.toFloat()
             val perpX = -fy
@@ -646,12 +1019,10 @@ class BoardRenderer : Disposable {
             val notchX = px - fx * r * 0.30f
             val notchY = py - fy * r * 0.30f
 
-            // Outer cyan chevron.
             shapes.color = COLOR_ACCENT_CYAN
             shapes.triangle(tipX, tipY, leftX, leftY, notchX, notchY)
             shapes.triangle(tipX, tipY, notchX, notchY, rightX, rightY)
 
-            // Crisp bright white inner chevron core.
             val ir = r * 0.65f
             val iTipX = px + fx * ir * 1.15f
             val iTipY = py + fy * ir * 1.15f
@@ -673,7 +1044,6 @@ class BoardRenderer : Disposable {
         ox: Float,
         oy: Float,
     ) {
-        // Approximated with soft concentric ring segments via thin arc-quads or translucent glow circle.
         for (i in shockwaves.indices) {
             val s = shockwaves[i]
             if (!s.active) continue
@@ -758,6 +1128,7 @@ class BoardRenderer : Disposable {
         shapes: ShapeRenderer,
         layout: BoardLayout,
         sim: ZoneSimulation,
+        sectorAccent: Color,
         ox: Float,
         oy: Float,
         reducedMotion: Boolean,
@@ -770,16 +1141,14 @@ class BoardRenderer : Disposable {
         val pulse = if (reducedMotion) 0.5f else 0.5f + 0.5f * sin(elapsedTime * 12f)
 
         shapes.begin(ShapeRenderer.ShapeType.Line)
-        // Outer glow border.
-        scratchColor.set(COLOR_BORDER_OUTLINE)
+        scratchColor.set(sectorAccent)
         if (danger > 0.1f) {
             scratchColor.lerp(COLOR_ORB, danger * pulse * 0.8f)
         }
-        scratchColor.a = 0.35f
+        scratchColor.a = 0.38f
         shapes.color = scratchColor
         shapes.rect(ox - 2f, oy - 2f, layout.boardWidth + 4f, layout.boardHeight + 4f)
 
-        // Crisp inner neon border.
         scratchColor.a = 0.95f
         shapes.color = scratchColor
         shapes.rect(ox, oy, layout.boardWidth, layout.boardHeight)
@@ -791,6 +1160,7 @@ class BoardRenderer : Disposable {
         font: BitmapFont,
         ox: Float,
         oy: Float,
+        fontScaleFactor: Float,
     ) {
         var anyActive = false
         for (i in floatingTexts.indices) {
@@ -812,13 +1182,12 @@ class BoardRenderer : Disposable {
             val t = (ft.age / ft.duration).coerceIn(0f, 1f)
             val alpha = if (t < 0.7f) 1f else (1f - (t - 0.7f) / 0.3f).coerceIn(0f, 1f)
 
-            font.data.setScale(ft.scale)
+            font.data.setScale(ft.scale * fontScaleFactor)
             glyphLayout.setText(font, ft.text)
             val tx = ox + ft.x - glyphLayout.width * 0.5f
             val ty = oy + ft.y + glyphLayout.height * 0.5f
 
-            // Subtle dark shadow for contrast over bright claimed zones.
-            font.setColor(0.03f, 0.05f, 0.10f, alpha * 0.85f)
+            font.setColor(0.03f, 0.05f, 0.10f, alpha * 0.90f)
             font.draw(batch, glyphLayout, tx + 1.5f, ty - 1.5f)
 
             font.setColor(ft.color.r, ft.color.g, ft.color.b, alpha)
@@ -843,6 +1212,13 @@ class BoardRenderer : Disposable {
             if (!s.active) continue
             s.age += dt
             if (s.age >= s.duration) s.active = false
+        }
+
+        for (i in spriteEffects.indices) {
+            val fx = spriteEffects[i]
+            if (!fx.active) continue
+            fx.age += dt
+            if (fx.age >= fx.duration) fx.active = false
         }
 
         val damp = 0.08f.pow(dt)
@@ -883,6 +1259,16 @@ class BoardRenderer : Disposable {
                 history = OrbHistory()
                 orbHistories[e.id] = history
             }
+            if ((history.prevVx != 0f && e.velocity.x * history.prevVx < 0f) ||
+                (history.prevVy != 0f && e.velocity.y * history.prevVy < 0f)
+            ) {
+                history.bounceTimer = BOUNCE_DURATION_SEC
+            } else {
+                history.bounceTimer = (history.bounceTimer - dt).coerceAtLeast(0f)
+            }
+            history.prevVx = e.velocity.x
+            history.prevVy = e.velocity.y
+
             history.sampleTimer += dt
             if (history.count == 0 || history.sampleTimer >= ORB_TRAIL_SAMPLE_SEC) {
                 history.sampleTimer = 0f
@@ -969,6 +1355,46 @@ class BoardRenderer : Disposable {
         s.active = true
     }
 
+    private fun spawnSpriteEffect(
+        localX: Float,
+        localY: Float,
+        maxSize: Float,
+        duration: Float,
+        color: Color,
+    ) {
+        val fx = spriteEffects[nextSpriteEffectSlot]
+        nextSpriteEffectSlot = (nextSpriteEffectSlot + 1) % spriteEffects.size
+        fx.localX = localX
+        fx.localY = localY
+        fx.maxSize = maxSize
+        fx.age = 0f
+        fx.duration = duration
+        fx.color.set(color)
+        fx.active = true
+    }
+
+    private fun spawnDirectionalSpark(
+        localX: Float,
+        localY: Float,
+        dirX: Float,
+        dirY: Float,
+        cellSize: Float,
+    ) {
+        val p = particles[nextParticleSlot]
+        nextParticleSlot = (nextParticleSlot + 1) % particles.size
+        val spread = (Random.nextFloat() * 2f - 1f) * 0.65f
+        val speed = cellSize * (4f + Random.nextFloat() * 6f)
+        p.x = localX
+        p.y = localY
+        p.vx = (dirX - dirY * spread) * speed
+        p.vy = (dirY + dirX * spread) * speed
+        p.age = 0f
+        p.duration = 0.16f + Random.nextFloat() * 0.12f
+        p.size = 1.6f + Random.nextFloat() * 1.4f
+        p.color.set(if (Random.nextBoolean()) COLOR_ACCENT_CYAN else COLOR_TEXT_GOLD)
+        p.active = true
+    }
+
     private fun spawnBurst(
         localX: Float,
         localY: Float,
@@ -1028,6 +1454,15 @@ class BoardRenderer : Disposable {
         return ((Random.nextFloat() * 2f - 1f) * mag) to ((Random.nextFloat() * 2f - 1f) * mag)
     }
 
+    private fun loadSectorAccent(sector: SectorTheme, out: Color) {
+        when (sector) {
+            SectorTheme.CYBER_GRID -> out.set(COLOR_ACCENT_CYAN)
+            SectorTheme.EMERALD_NEXUS -> out.set(COLOR_ACCENT_EMERALD)
+            SectorTheme.SOLAR_FORGE -> out.set(COLOR_TRACER)
+            SectorTheme.NEBULA_CORE -> out.set(COLOR_SECTOR_NEBULA)
+        }
+    }
+
     private fun enableAlphaBlend() {
         Gdx.gl.glEnable(GL20.GL_BLEND)
         Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
@@ -1050,6 +1485,16 @@ class BoardRenderer : Disposable {
         var maxRadius = 40f
         var age = 0f
         var duration = 0.45f
+        val color = Color(1f, 1f, 1f, 1f)
+        var active = false
+    }
+
+    private class SpriteEffect {
+        var localX = 0f
+        var localY = 0f
+        var maxSize = 48f
+        var age = 0f
+        var duration = 0.36f
         val color = Color(1f, 1f, 1f, 1f)
         var active = false
     }
@@ -1083,6 +1528,9 @@ class BoardRenderer : Disposable {
         val ys = FloatArray(ORB_TRAIL_CAPACITY)
         var count = 0
         var sampleTimer = 0f
+        var prevVx = 0f
+        var prevVy = 0f
+        var bounceTimer = 0f
 
         fun push(x: Float, y: Float) {
             if (count < ORB_TRAIL_CAPACITY) {
@@ -1101,29 +1549,25 @@ class BoardRenderer : Disposable {
     }
 
     companion object {
+        private const val CELL_PX = 8
         private const val MAX_CLAIM_WAVES = 6
         private const val MAX_SHOCKWAVES = 10
+        private const val MAX_SPRITE_EFFECTS = 16
         private const val MAX_PARTICLES = 160
         private const val MAX_FLOATING_TEXTS = 12
         private const val ORB_TRAIL_CAPACITY = 8
         private const val ORB_TRAIL_SAMPLE_SEC = 0.022f
+        private const val BOUNCE_DURATION_SEC = 0.14f
         private const val MAX_SHAKE_OFFSET = 10f
         private const val TWO_PI = (PI * 2.0).toFloat()
-        private const val HALF_PI = (PI * 0.5).toFloat()
+        private const val RAD_TO_DEG = (180.0 / PI).toFloat()
 
-        // Pixmap RGBA8888 hex constants (R, G, B, A).
-        private const val RGBA_UNCLAIMED = 0x0B1020FF
-        private const val RGBA_CLAIMED_FILL = 0x0B4A66FF
-        private const val RGBA_CLAIMED_GRID = 0x0E5D7CFF
-        private const val RGBA_CLAIMED_BEVEL = 0x18A8CEFF
-        private const val RGBA_TRAIL_BASE = 0x0F766EFF
-        private const val RGBA_BORDER = 0x157B9DFF
+        private const val RGBA_TRAIL_BASE = 0x0A2538E6
 
-        private val COLOR_GRID_MAJOR = Color(0.14f, 0.22f, 0.36f, 0.24f)
-        private val COLOR_BORDER_OUTLINE = Color.valueOf("22D3EE")
+        private val COLOR_GRID_MAJOR = Color(0.14f, 0.22f, 0.36f, 0.14f)
         private val COLOR_ACCENT_CYAN = Color.valueOf("22D3EE")
         private val COLOR_ACCENT_EMERALD = Color.valueOf("34D399")
-        private val COLOR_TRAIL_GLOW = Color.valueOf("22D3EE")
+        private val COLOR_SECTOR_NEBULA = Color.valueOf("818CF8")
         private val COLOR_TRAIL_CORE = Color.valueOf("A7F3D0")
         private val COLOR_WARN_BRIGHT = Color.valueOf("FDE68A")
         private val COLOR_ORB = Color.valueOf("FB7185")

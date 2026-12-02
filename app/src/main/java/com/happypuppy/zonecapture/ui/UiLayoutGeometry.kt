@@ -54,6 +54,7 @@ internal class UiLayoutState {
     var settingsAudioHeaderY: Float = 0f
     var settingsAudioCard = HitRect(0f, 0f, 0f, 0f)
     var settingsSoundRow = HitRect(0f, 0f, 0f, 0f)
+    var settingsMusicRow = HitRect(0f, 0f, 0f, 0f)
     var settingsHapticsRow = HitRect(0f, 0f, 0f, 0f)
 
     var settingsGameplayHeaderY: Float = 0f
@@ -196,7 +197,7 @@ internal class UiLayoutState {
 
         val sectionCount = 4
         val sectionGapCount = 3
-        val totalRows = 7
+        val totalRows = 8
 
         var headerH = (usableH * 0.025f).coerceIn(16f, 24f)
         var headerGap = (usableH * 0.008f).coerceIn(4f, 10f)
@@ -223,13 +224,14 @@ internal class UiLayoutState {
 
         var cursorY = contentTop
 
-        // 1. Audio & Feedback (2 rows)
+        // 1. Audio & Feedback (3 rows: Sound, Music, Haptics)
         settingsAudioHeaderY = cursorY - headerH * 0.5f
         cursorY -= (headerH + headerGap)
-        settingsAudioCard = HitRect(containerX, cursorY - rowH * 2f, containerW, rowH * 2f)
+        settingsAudioCard = HitRect(containerX, cursorY - rowH * 3f, containerW, rowH * 3f)
         settingsSoundRow = HitRect(containerX, cursorY - rowH, containerW, rowH)
-        settingsHapticsRow = HitRect(containerX, cursorY - rowH * 2f, containerW, rowH)
-        cursorY -= (rowH * 2f + sectionGap)
+        settingsMusicRow = HitRect(containerX, cursorY - rowH * 2f, containerW, rowH)
+        settingsHapticsRow = HitRect(containerX, cursorY - rowH * 3f, containerW, rowH)
+        cursorY -= (rowH * 3f + sectionGap)
 
         // 2. Gameplay (2 rows)
         settingsGameplayHeaderY = cursorY - headerH * 0.5f
@@ -309,6 +311,7 @@ internal fun routeTouchDown(
             layout.subscreenBackRect.contains(worldX, worldY) ||
                 layout.settingsBottomBackRect.contains(worldX, worldY) -> UiAction.CloseSettings
             layout.settingsSoundRow.contains(worldX, worldY) -> UiAction.ToggleSound
+            layout.settingsMusicRow.contains(worldX, worldY) -> UiAction.ToggleMusic
             layout.settingsHapticsRow.contains(worldX, worldY) -> UiAction.ToggleHaptics
             layout.settingsDifficultyRow.contains(worldX, worldY) -> UiAction.CycleDifficulty
             layout.settingsControlModeRow.contains(worldX, worldY) -> UiAction.ToggleControlMode

@@ -1,6 +1,7 @@
 package com.happypuppy.zonecapture.audio
 
 import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.audio.Music
 import com.badlogic.gdx.audio.Sound
 import com.badlogic.gdx.utils.Disposable
 import com.badlogic.gdx.utils.TimeUtils
@@ -34,9 +35,11 @@ open class ZoneAudioController(
     protected val hapticDriver: HapticDriver,
 ) : Disposable {
     protected var soundEnabled: Boolean = true
+    protected var musicEnabled: Boolean = true
     protected var hapticsEnabled: Boolean = true
 
     private val sounds = HashMap<String, Sound>(8)
+    private var bgm: Music? = null
     private val lastPlayedMs = HashMap<String, Long>(8)
     private var lastDangerHapticMs: Long = 0L
     private var assetsLoaded: Boolean = false
@@ -131,6 +134,7 @@ open class ZoneAudioController(
                 }
 
                 is SimEvent.LevelCleared -> {
+                    pauseMusicSafely()
                     playSfx(
                         key = KEY_LEVEL_CLEAR,
                         volume = 0.90f,
@@ -142,6 +146,7 @@ open class ZoneAudioController(
                 }
 
                 is SimEvent.GameOver -> {
+                    pauseMusicSafely()
                     playSfx(
                         key = KEY_GAME_OVER,
                         volume = 0.85f,
@@ -158,9 +163,31 @@ open class ZoneAudioController(
 
     open fun applySettings(settings: GameSettings) {
         soundEnabled = settings.soundEnabled
+        musicEnabled = settings.musicEnabled
         hapticsEnabled = settings.hapticsEnabled
         if (!soundEnabled) {
             stopAllSounds()
+        }
+        if (!musicEnabled) {
+            pauseMusicSafely()
+        }
+    }
+
+    open fun updateMusic(shouldPlay: Boolean) {
+        if (disposed) return
+        ensureLoaded()
+        val music = bgm ?: return
+        val targetPlay = shouldPlay && musicEnabled
+        try {
+            if (targetPlay) {
+                if (!music.isPlaying) {
+                    music.play()
+                }
+            } else if (music.isPlaying) {
+                music.pause()
+            }
+        } catch (_: Throwable) {
+            // Ignore audio backend playback exceptions.
         }
     }
 
@@ -179,12 +206,20 @@ open class ZoneAudioController(
 
     open fun onPause() {
         stopAllSounds()
+        pauseMusicSafely()
     }
 
     override fun dispose() {
         if (disposed) return
         disposed = true
         stopAllSounds()
+        pauseMusicSafely()
+        try {
+            bgm?.dispose()
+        } catch (_: Throwable) {
+            // Ignore audio backend teardown exceptions.
+        }
+        bgm = null
         for (sound in sounds.values) {
             try {
                 sound.dispose()
@@ -210,6 +245,17 @@ open class ZoneAudioController(
             } catch (_: Throwable) {
                 // Skip unavailable audio handle in non-Android test environments.
             }
+        }
+        try {
+            val musicHandle = files.internal(MUSIC_PATH)
+            if (musicHandle.exists()) {
+                bgm = audio.newMusic(musicHandle).apply {
+                    isLooping = true
+                    volume = 0.32f
+                }
+            }
+        } catch (_: Throwable) {
+            // Skip unavailable audio handle in non-Android test environments.
         }
     }
 
@@ -245,6 +291,17 @@ open class ZoneAudioController(
         }
     }
 
+    private fun pauseMusicSafely() {
+        val music = bgm ?: return
+        try {
+            if (music.isPlaying) {
+                music.pause()
+            }
+        } catch (_: Throwable) {
+            // Ignore pause failures on disposed/paused backend.
+        }
+    }
+
     private fun stopAllSounds() {
         for (sound in sounds.values) {
             try {
@@ -267,6 +324,8 @@ open class ZoneAudioController(
         private const val KEY_LEVEL_CLEAR = "level_clear"
         private const val KEY_GAME_OVER = "game_over"
         private const val KEY_UI_TAP = "ui_tap"
+
+        private const val MUSIC_PATH = "music/zone_theme.wav"
 
         private val SFX_PATHS = mapOf(
             KEY_TRAIL_START to "sfx/trail_start.wav",

@@ -27,7 +27,9 @@ import com.happypuppy.zonecapture.input.GameInputController
 import com.happypuppy.zonecapture.render.BoardLayout
 import com.happypuppy.zonecapture.render.BoardLayoutCalculator
 import com.happypuppy.zonecapture.render.BoardRenderer
+import com.happypuppy.zonecapture.render.ZoneSprites
 import com.happypuppy.zonecapture.ui.GameUiPalette
+import com.happypuppy.zonecapture.ui.GameUiPrimitives
 import com.happypuppy.zonecapture.ui.ScreenRoute
 import com.happypuppy.zonecapture.ui.StartupSplashController
 import com.happypuppy.zonecapture.ui.UiAction
@@ -54,10 +56,14 @@ class ZoneCaptureGdxGame(
     private lateinit var sim: ZoneSimulation
     private lateinit var repo: GameRepository
     private lateinit var settings: GameSettings
+    private lateinit var sprites: ZoneSprites
     private lateinit var boardRenderer: BoardRenderer
     private lateinit var audio: ZoneAudioController
     private lateinit var inputController: GameInputController
     private lateinit var uiOverlay: UiOverlayRenderer
+
+    private var fontScaleFactor: Float = 1f
+    private var uiAnimClock: Float = 0f
 
     private val navigator = ZoneRouteNavigator()
     private val startupSplash = StartupSplashController()
@@ -79,9 +85,19 @@ class ZoneCaptureGdxGame(
 
         batch = SpriteBatch()
         shapes = ShapeRenderer()
-        font = BitmapFont().apply {
-            region.texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear)
+        val fontFile = Gdx.files.internal("fonts/arcade_ui.fnt")
+        if (fontFile.exists()) {
+            font = BitmapFont(fontFile).apply {
+                region.texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear)
+            }
+            fontScaleFactor = 0.40f
+        } else {
+            font = BitmapFont().apply {
+                region.texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear)
+            }
+            fontScaleFactor = 1f
         }
+        GameUiPrimitives.fontScaleFactor = fontScaleFactor
 
         repo = GameRepository(storeFactory())
         settings = repo.load()
@@ -91,7 +107,8 @@ class ZoneCaptureGdxGame(
             setHighScoreSummary(settings.highScore, settings.highestLevel)
         }
 
-        boardRenderer = BoardRenderer()
+        sprites = ZoneSprites()
+        boardRenderer = BoardRenderer(sprites)
         audio = ZoneAudioController(hapticDriver).apply {
             applySettings(settings)
         }
@@ -102,6 +119,9 @@ class ZoneCaptureGdxGame(
         }
         uiOverlay = UiOverlayRenderer()
         syncInputEnabled()
+        audio.updateMusic(
+            shouldPlay = !startupSplash.isActive && route == ScreenRoute.PLAYING && sim.phase == GamePhase.PLAYING,
+        )
 
         Gdx.input.inputProcessor = object : InputAdapter() {
             override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
@@ -166,6 +186,9 @@ class ZoneCaptureGdxGame(
     override fun render() {
         val dt = Gdx.graphics.deltaTime
         val effectiveReducedMotion = settings.reducedMotion || systemReducedMotion
+        if (!effectiveReducedMotion) {
+            uiAnimClock += dt.coerceIn(0f, 0.05f)
+        }
         if (startupSplash.isActive) {
             startupSplash.step(dt, effectiveReducedMotion)
             frameEvents.clear()
@@ -195,6 +218,9 @@ class ZoneCaptureGdxGame(
         }
 
         syncInputEnabled()
+        audio.updateMusic(
+            shouldPlay = !startupSplash.isActive && route == ScreenRoute.PLAYING && sim.phase == GamePhase.PLAYING,
+        )
 
         val worldW = viewport.worldWidth
         val worldH = viewport.worldHeight
@@ -239,6 +265,9 @@ class ZoneCaptureGdxGame(
                     events = frameEvents,
                     dt = dt,
                     reducedMotion = effectiveReducedMotion,
+                    worldW = worldW,
+                    worldH = worldH,
+                    fontScaleFactor = fontScaleFactor,
                 )
 
                 if (sim.phase == GamePhase.PLAYING) {
@@ -261,6 +290,8 @@ class ZoneCaptureGdxGame(
                 isNewBest = isNewBest,
                 appVersionName = appVersionName,
                 appVersionCode = appVersionCode,
+                sprites = sprites,
+                animClock = uiAnimClock,
             )
         }
 
@@ -292,6 +323,9 @@ class ZoneCaptureGdxGame(
         }
         inputController.reset()
         syncInputEnabled()
+        audio.updateMusic(
+            shouldPlay = !startupSplash.isActive && route == ScreenRoute.PLAYING && sim.phase == GamePhase.PLAYING,
+        )
         audio.onPause()
     }
 
@@ -300,11 +334,15 @@ class ZoneCaptureGdxGame(
         boardRenderer.invalidateTexture()
         inputController.reset()
         syncInputEnabled()
+        audio.updateMusic(
+            shouldPlay = !startupSplash.isActive && route == ScreenRoute.PLAYING && sim.phase == GamePhase.PLAYING,
+        )
     }
 
     override fun dispose() {
         uiOverlay.dispose()
         boardRenderer.dispose()
+        sprites.dispose()
         audio.dispose()
         font.dispose()
         shapes.dispose()
@@ -334,6 +372,9 @@ class ZoneCaptureGdxGame(
             ScreenRoute.TITLE -> Unit
         }
         syncInputEnabled()
+        audio.updateMusic(
+            shouldPlay = !startupSplash.isActive && route == ScreenRoute.PLAYING && sim.phase == GamePhase.PLAYING,
+        )
     }
 
     private fun handleUiAction(action: UiAction) {
@@ -388,6 +429,10 @@ class ZoneCaptureGdxGame(
                 settings = repo.updateSettings { it.copy(soundEnabled = !it.soundEnabled) }
                 audio.applySettings(settings)
             }
+            UiAction.ToggleMusic -> {
+                settings = repo.updateSettings { it.copy(musicEnabled = !it.musicEnabled) }
+                audio.applySettings(settings)
+            }
             UiAction.ToggleHaptics -> {
                 settings = repo.updateSettings { it.copy(hapticsEnabled = !it.hapticsEnabled) }
                 audio.applySettings(settings)
@@ -408,6 +453,9 @@ class ZoneCaptureGdxGame(
             }
         }
         syncInputEnabled()
+        audio.updateMusic(
+            shouldPlay = !startupSplash.isActive && route == ScreenRoute.PLAYING && sim.phase == GamePhase.PLAYING,
+        )
     }
 
     private fun syncInputEnabled() {

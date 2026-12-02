@@ -18,6 +18,7 @@ class GameRepository(
             highScore = safeGetInt(KEY_HIGH_SCORE, 0).coerceAtLeast(0),
             highestLevel = safeGetInt(KEY_HIGHEST_LEVEL, 1).coerceAtLeast(1),
             soundEnabled = safeGetBoolean(KEY_SOUND_ENABLED, true),
+            musicEnabled = safeGetBoolean(KEY_MUSIC_ENABLED, true),
             hapticsEnabled = safeGetBoolean(KEY_HAPTICS_ENABLED, true),
             reducedMotion = safeGetBoolean(KEY_REDUCED_MOTION, false),
             difficulty = Difficulty.fromId(safeGetInt(KEY_DIFFICULTY, Difficulty.NORMAL.id)),
@@ -76,6 +77,7 @@ class GameRepository(
             store.putInt(KEY_HIGH_SCORE, settings.highScore)
             store.putInt(KEY_HIGHEST_LEVEL, settings.highestLevel)
             store.putBoolean(KEY_SOUND_ENABLED, settings.soundEnabled)
+            store.putBoolean(KEY_MUSIC_ENABLED, settings.musicEnabled)
             store.putBoolean(KEY_HAPTICS_ENABLED, settings.hapticsEnabled)
             store.putBoolean(KEY_REDUCED_MOTION, settings.reducedMotion)
             store.putInt(KEY_DIFFICULTY, settings.difficulty.id)
@@ -90,6 +92,7 @@ class GameRepository(
         const val KEY_HIGH_SCORE = "high_score"
         const val KEY_HIGHEST_LEVEL = "highest_level"
         const val KEY_SOUND_ENABLED = "sound_enabled"
+        const val KEY_MUSIC_ENABLED = "music_enabled"
         const val KEY_HAPTICS_ENABLED = "haptics_enabled"
         const val KEY_REDUCED_MOTION = "reduced_motion"
         const val KEY_DIFFICULTY = "difficulty"

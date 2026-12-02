@@ -15,6 +15,12 @@ import com.happypuppy.zonecapture.core.GamePhase
 import com.happypuppy.zonecapture.core.ZoneSimulation
 import com.happypuppy.zonecapture.data.GameSettings
 import com.happypuppy.zonecapture.render.BoardLayout
+import com.happypuppy.zonecapture.render.SectorTheme
+import com.happypuppy.zonecapture.render.SpriteAnimMath
+import com.happypuppy.zonecapture.render.ZoneSprites
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.sin
 
 enum class ScreenRoute {
     TITLE,
@@ -34,6 +40,7 @@ sealed interface UiAction {
     data object CloseAbout : UiAction
     data object BackToTitle : UiAction
     data object ToggleSound : UiAction
+    data object ToggleMusic : UiAction
     data object ToggleHaptics : UiAction
     data object ToggleReducedMotion : UiAction
     data object CycleDifficulty : UiAction
@@ -72,6 +79,8 @@ data class HitRect(
 }
 
 object GameUiPrimitives {
+    var fontScaleFactor: Float = 1f
+
     fun enableAlphaBlend() {
         Gdx.gl.glEnable(GL20.GL_BLEND)
         Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
@@ -270,7 +279,7 @@ object GameUiPrimitives {
         scale: Float = 1f,
         color: Color = GameUiPalette.TEXT_PRIMARY,
     ) {
-        font.data.setScale(scale)
+        font.data.setScale(scale * fontScaleFactor)
         font.color = color
         layout.setText(font, text)
         font.draw(batch, layout, centerX - layout.width * 0.5f, centerY + layout.height * 0.5f)
@@ -286,7 +295,7 @@ object GameUiPrimitives {
         scale: Float = 1f,
         color: Color = GameUiPalette.TEXT_PRIMARY,
     ) {
-        font.data.setScale(scale)
+        font.data.setScale(scale * fontScaleFactor)
         font.color = color
         layout.setText(font, text)
         font.draw(batch, layout, leftX, centerY + layout.height * 0.5f)
@@ -302,7 +311,7 @@ object GameUiPrimitives {
         scale: Float = 1f,
         color: Color = GameUiPalette.TEXT_PRIMARY,
     ) {
-        font.data.setScale(scale)
+        font.data.setScale(scale * fontScaleFactor)
         font.color = color
         layout.setText(font, text)
         font.draw(batch, layout, rightX - layout.width, centerY + layout.height * 0.5f)
@@ -346,14 +355,16 @@ class UiOverlayRenderer : Disposable {
         isNewBest: Boolean,
         appVersionName: String,
         appVersionCode: Int,
+        sprites: ZoneSprites? = null,
+        animClock: Float = 0f,
     ) {
         ensureFontTabularDigits(font)
         ensureLayout(worldW, worldH, safeTop, safeBottom)
 
         when (route) {
-            ScreenRoute.TITLE -> renderTitle(batch, shapes, font, settings)
+            ScreenRoute.TITLE -> renderTitle(batch, shapes, font, settings, sprites, animClock)
             ScreenRoute.PLAYING -> {
-                renderPlayingHud(batch, shapes, font, sim)
+                renderPlayingHud(batch, shapes, font, sim, sprites)
                 when (sim.phase) {
                     GamePhase.PAUSED -> renderPauseModal(batch, shapes, font, sim)
                     GamePhase.LEVEL_COMPLETE -> renderLevelCompleteModal(batch, shapes, font, sim)
@@ -362,7 +373,7 @@ class UiOverlayRenderer : Disposable {
                 }
             }
             ScreenRoute.SETTINGS -> renderSettings(batch, shapes, font, settings, appVersionName, appVersionCode)
-            ScreenRoute.ABOUT -> renderAbout(batch, shapes, font, appVersionName, appVersionCode)
+            ScreenRoute.ABOUT -> renderAbout(batch, shapes, font, appVersionName, appVersionCode, sprites)
         }
 
         // Restore default BitmapFont state for downstream callers.
@@ -576,6 +587,8 @@ class UiOverlayRenderer : Disposable {
         shapes: ShapeRenderer,
         font: BitmapFont,
         settings: GameSettings,
+        sprites: ZoneSprites?,
+        animClock: Float,
     ) {
         val worldW = uiLayout.worldW
         val worldH = uiLayout.worldH
@@ -583,14 +596,27 @@ class UiOverlayRenderer : Disposable {
         val cy = uiLayout.titleCenterY
         val summary = uiLayout.titleSummaryCard
         val diffRect = uiLayout.titleDifficultyRect
+        val bgTex = sprites?.backdropFor(SectorTheme.CYBER_GRID)
+
+        if (bgTex != null) {
+            batch.begin()
+            drawCoverBackdrop(batch, bgTex, worldW, worldH, tint = 0.54f)
+            batch.end()
+        }
 
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        shapes.color = GameUiPalette.BG_CANVAS
-        shapes.rect(0f, 0f, worldW, worldH)
+        if (bgTex == null) {
+            shapes.color = GameUiPalette.BG_CANVAS
+            shapes.rect(0f, 0f, worldW, worldH)
+        } else {
+            shapes.color = SCRIM_TITLE_BACKDROP
+            shapes.rect(0f, 0f, worldW, worldH)
+        }
 
         // Hero emblem
-        GameUiPrimitives.drawBrandEmblem(shapes, cx, cy + 252f, 60f)
+        val emblemY = cy + 252f
+        GameUiPrimitives.drawBrandEmblem(shapes, cx, emblemY, 64f)
 
         // High Score & Best Level Summary Card
         GameUiPrimitives.drawRoundedRectBordered(
@@ -655,6 +681,42 @@ class UiOverlayRenderer : Disposable {
         shapes.end()
 
         batch.begin()
+        // Animated 16-bit starfighter & orbiting plasma sentinel around the hero emblem
+        val shipIdx = SpriteAnimMath.loopFrame(animClock, 10f, 2)
+        val shipTex = sprites?.playerThrustFrames?.getOrNull(shipIdx) ?: sprites?.playerIdle
+        if (shipTex != null) {
+            val shipSize = 44f
+            batch.setColor(1f, 1f, 1f, 1f)
+            batch.draw(
+                shipTex,
+                cx - shipSize * 0.5f - 6f,
+                emblemY - shipSize * 0.5f,
+                shipSize * 0.5f,
+                shipSize * 0.5f,
+                shipSize,
+                shipSize,
+                1f,
+                1f,
+                -35f,
+                0,
+                0,
+                shipTex.width,
+                shipTex.height,
+                false,
+                false,
+            )
+        }
+        val orbIdx = SpriteAnimMath.pingPongFrame(animClock, 10f, 3)
+        val orbTex = sprites?.orbFrames?.getOrNull(orbIdx)
+        if (orbTex != null) {
+            val orbAngle = animClock * 1.4f
+            val ox = cx + cos(orbAngle) * 44f
+            val oy = emblemY + sin(orbAngle) * 20f
+            val orbSize = 24f
+            batch.setColor(1f, 1f, 1f, 1f)
+            batch.draw(orbTex, ox - orbSize * 0.5f, oy - orbSize * 0.5f, orbSize, orbSize)
+        }
+
         GameUiPrimitives.drawCenteredText(
             batch, font, glyphLayout, "ZONECAPTURE", cx, cy + 190f, 2.35f, GameUiPalette.TEXT_PRIMARY
         )
@@ -741,12 +803,15 @@ class UiOverlayRenderer : Disposable {
         shapes: ShapeRenderer,
         font: BitmapFont,
         sim: ZoneSimulation,
+        sprites: ZoneSprites?,
     ) {
         val hud = uiLayout.hudRect
         val pauseBtn = uiLayout.hudPauseRect
         val prog = uiLayout.hudProgressRect
         val worldW = uiLayout.worldW
         val safeTop = uiLayout.safeTop
+        val sector = SectorTheme.forLevel(sim.level)
+        val sectorAccent = sectorAccentColor(sector)
 
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
@@ -770,7 +835,7 @@ class UiOverlayRenderer : Disposable {
         val barColor = if (sim.percentCaptured >= sim.targetPercent) {
             GameUiPalette.ACCENT_SUCCESS
         } else {
-            GameUiPalette.ACCENT_PRIMARY
+            sectorAccent
         }
         if (fillW > 2f) {
             GameUiPrimitives.drawRoundedRectFilled(
@@ -787,16 +852,19 @@ class UiOverlayRenderer : Disposable {
         shapes.color = GameUiPalette.ACCENT_WARN
         shapes.rect(targetX - 1f, prog.y - 2f, 2f, prog.h + 4f)
 
-        // Lives diamond icons
+        // Lives fallback diamonds (only if 16-bit ship sprite is unavailable)
         val maxLivesSlots = maxOf(3, sim.lives).coerceAtMost(5)
-        for (i in 0 until maxLivesSlots) {
-            GameUiPrimitives.drawLifeDiamondIcon(
-                shapes,
-                centerX = 86f + i * 18f,
-                centerY = hud.y + 22f,
-                radius = 6f,
-                filled = i < sim.lives,
-            )
+        val shipLifeTex = sprites?.playerIdle
+        if (shipLifeTex == null) {
+            for (i in 0 until maxLivesSlots) {
+                GameUiPrimitives.drawLifeDiamondIcon(
+                    shapes,
+                    centerX = 86f + i * 18f,
+                    centerY = hud.y + 22f,
+                    radius = 6f,
+                    filled = i < sim.lives,
+                )
+            }
         }
 
         // Pause button (>= 48x48)
@@ -817,6 +885,25 @@ class UiOverlayRenderer : Disposable {
         shapes.end()
 
         batch.begin()
+        if (shipLifeTex != null) {
+            val iconSize = 18f
+            for (i in 0 until maxLivesSlots) {
+                val active = i < sim.lives
+                if (active) {
+                    batch.setColor(1f, 1f, 1f, 1f)
+                } else {
+                    batch.setColor(0.35f, 0.42f, 0.55f, 0.38f)
+                }
+                batch.draw(
+                    shipLifeTex,
+                    78f + i * 20f,
+                    hud.y + 22f - iconSize * 0.5f,
+                    iconSize,
+                    iconSize,
+                )
+            }
+            batch.setColor(1f, 1f, 1f, 1f)
+        }
         GameUiPrimitives.drawLeftText(
             batch, font, glyphLayout, "SCORE", 14f, hud.y + 52f, 0.80f, GameUiPalette.TEXT_SECONDARY
         )
@@ -824,11 +911,11 @@ class UiOverlayRenderer : Disposable {
             batch, font, glyphLayout, "${sim.score}", 74f, hud.y + 52f, 1.20f, GameUiPalette.TEXT_PRIMARY
         )
         GameUiPrimitives.drawLeftText(
-            batch, font, glyphLayout, "LVL ${sim.level}", 14f, hud.y + 22f, 0.95f, GameUiPalette.ACCENT_PRIMARY
+            batch, font, glyphLayout, "LVL ${sim.level}", 14f, hud.y + 22f, 0.95f, sectorAccent
         )
 
         GameUiPrimitives.drawLeftText(
-            batch, font, glyphLayout, "ZONE", prog.x, hud.y + 50f, 0.80f, GameUiPalette.TEXT_SECONDARY
+            batch, font, glyphLayout, sector.displayName, prog.x, hud.y + 50f, 0.78f, sectorAccent
         )
         GameUiPrimitives.drawRightText(
             batch,
@@ -1072,10 +1159,10 @@ class UiOverlayRenderer : Disposable {
         )
 
         // Option A Grouped Cards
-        drawSettingsCardWithDivider(shapes, uiLayout.settingsAudioCard, twoRows = true)
-        drawSettingsCardWithDivider(shapes, uiLayout.settingsGameplayCard, twoRows = true)
-        drawSettingsCardWithDivider(shapes, uiLayout.settingsA11yCard, twoRows = false)
-        drawSettingsCardWithDivider(shapes, uiLayout.settingsSupportCard, twoRows = true)
+        drawSettingsCard(shapes, uiLayout.settingsAudioCard, rowCount = 3)
+        drawSettingsCard(shapes, uiLayout.settingsGameplayCard, rowCount = 2)
+        drawSettingsCard(shapes, uiLayout.settingsA11yCard, rowCount = 1)
+        drawSettingsCard(shapes, uiLayout.settingsSupportCard, rowCount = 2)
 
         // Switches
         GameUiPrimitives.drawSwitchControl(
@@ -1083,6 +1170,12 @@ class UiOverlayRenderer : Disposable {
             uiLayout.settingsSoundRow.x + uiLayout.settingsSoundRow.w - 16f,
             uiLayout.settingsSoundRow.y + uiLayout.settingsSoundRow.h * 0.5f,
             settings.soundEnabled,
+        )
+        GameUiPrimitives.drawSwitchControl(
+            shapes,
+            uiLayout.settingsMusicRow.x + uiLayout.settingsMusicRow.w - 16f,
+            uiLayout.settingsMusicRow.y + uiLayout.settingsMusicRow.h * 0.5f,
+            settings.musicEnabled,
         )
         GameUiPrimitives.drawSwitchControl(
             shapes,
@@ -1165,7 +1258,8 @@ class UiOverlayRenderer : Disposable {
         drawSectionHeader(batch, font, "SUPPORT", uiLayout.settingsSupportCard.x + 4f, uiLayout.settingsSupportHeaderY)
 
         // Row labels & subtitles
-        drawSettingRowText(batch, font, uiLayout.settingsSoundRow, "Sound Effects", "Neon arcade SFX")
+        drawSettingRowText(batch, font, uiLayout.settingsSoundRow, "Sound Effects", "Retro arcade SFX")
+        drawSettingRowText(batch, font, uiLayout.settingsMusicRow, "Music", "16-bit chiptune BGM")
         drawSettingRowText(batch, font, uiLayout.settingsHapticsRow, "Haptic Feedback", "Tactile capture & impact")
 
         drawSettingRowText(batch, font, diffRow, "Difficulty", "Enemy speed & count")
@@ -1222,6 +1316,7 @@ class UiOverlayRenderer : Disposable {
         font: BitmapFont,
         appVersionName: String,
         appVersionCode: Int,
+        sprites: ZoneSprites?,
     ) {
         val worldW = uiLayout.worldW
         val worldH = uiLayout.worldH
@@ -1229,11 +1324,23 @@ class UiOverlayRenderer : Disposable {
         val topBar = uiLayout.topBarRect
         val backBtn = uiLayout.subscreenBackRect
         val infoCard = uiLayout.aboutInfoCard
+        val bgTex = sprites?.backdropFor(SectorTheme.CYBER_GRID)
+
+        if (bgTex != null) {
+            batch.begin()
+            drawCoverBackdrop(batch, bgTex, worldW, worldH, tint = 0.36f)
+            batch.end()
+        }
 
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        shapes.color = GameUiPalette.BG_CANVAS
-        shapes.rect(0f, 0f, worldW, worldH)
+        if (bgTex == null) {
+            shapes.color = GameUiPalette.BG_CANVAS
+            shapes.rect(0f, 0f, worldW, worldH)
+        } else {
+            shapes.color = SCRIM_ABOUT_BACKDROP
+            shapes.rect(0f, 0f, worldW, worldH)
+        }
 
         // Flat Top AppBar
         shapes.color = GameUiPalette.SURFACE_HUD
@@ -1283,7 +1390,7 @@ class UiOverlayRenderer : Disposable {
         )
 
         // Info Card (2 rows)
-        drawSettingsCardWithDivider(shapes, infoCard, twoRows = true)
+        drawSettingsCard(shapes, infoCard, rowCount = 2)
 
         // Bottom Back button
         GameUiPrimitives.drawRoundedRectBordered(
@@ -1337,14 +1444,50 @@ class UiOverlayRenderer : Disposable {
         batch.end()
     }
 
-    private fun drawSettingsCardWithDivider(shapes: ShapeRenderer, card: HitRect, twoRows: Boolean) {
+    private fun drawSettingsCard(shapes: ShapeRenderer, card: HitRect, rowCount: Int) {
         GameUiPrimitives.drawRoundedRectBordered(
             shapes, card, 16f, GameUiPalette.SURFACE_CARD, GameUiPalette.BORDER_SUBTLE, 1.5f
         )
-        if (twoRows) {
+        if (rowCount > 1) {
             shapes.color = GameUiPalette.BORDER_SUBTLE
-            shapes.rect(card.x + 16f, card.y + card.h * 0.5f - 0.5f, card.w - 32f, 1f)
+            val step = card.h / rowCount.toFloat()
+            for (i in 1 until rowCount) {
+                shapes.rect(card.x + 16f, card.y + step * i - 0.5f, card.w - 32f, 1f)
+            }
         }
+    }
+
+    private fun drawCoverBackdrop(
+        batch: SpriteBatch,
+        tex: Texture,
+        worldW: Float,
+        worldH: Float,
+        tint: Float,
+    ) {
+        val scale = max(worldW / tex.width.toFloat(), worldH / tex.height.toFloat())
+        val drawW = tex.width * scale
+        val drawH = tex.height * scale
+        val drawX = (worldW - drawW) * 0.5f
+        val drawY = (worldH - drawH) * 0.5f
+        batch.setColor(tint, tint, tint, 1f)
+        batch.draw(tex, drawX, drawY, drawW, drawH)
+        batch.setColor(1f, 1f, 1f, 1f)
+    }
+
+    private fun sectorAccentColor(sector: SectorTheme): Color = when (sector) {
+        SectorTheme.CYBER_GRID -> SECTOR_CYBER
+        SectorTheme.EMERALD_NEXUS -> SECTOR_EMERALD
+        SectorTheme.SOLAR_FORGE -> SECTOR_FORGE
+        SectorTheme.NEBULA_CORE -> SECTOR_NEBULA
+    }
+
+    companion object {
+        private val SCRIM_TITLE_BACKDROP = Color(0.03f, 0.04f, 0.09f, 0.42f)
+        private val SCRIM_ABOUT_BACKDROP = Color(0.03f, 0.04f, 0.09f, 0.62f)
+        private val SECTOR_CYBER = Color.valueOf("22D3EE")
+        private val SECTOR_EMERALD = Color.valueOf("34D399")
+        private val SECTOR_FORGE = Color.valueOf("F59E0B")
+        private val SECTOR_NEBULA = Color.valueOf("818CF8")
     }
 
     private fun drawSectionHeader(

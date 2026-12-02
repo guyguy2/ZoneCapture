@@ -55,6 +55,7 @@ class GameRepositoryTest {
         assertEquals(0, settings.highScore)
         assertEquals(1, settings.highestLevel)
         assertTrue(settings.soundEnabled)
+        assertTrue(settings.musicEnabled)
         assertTrue(settings.hapticsEnabled)
         assertFalse(settings.reducedMotion)
         assertEquals(Difficulty.NORMAL, settings.difficulty)
@@ -76,6 +77,7 @@ class GameRepositoryTest {
             ints[GameRepository.KEY_HIGH_SCORE] = 12450
             ints[GameRepository.KEY_HIGHEST_LEVEL] = 7
             booleans[GameRepository.KEY_SOUND_ENABLED] = false
+            booleans[GameRepository.KEY_MUSIC_ENABLED] = false
             throwOnReadKeys += GameRepository.KEY_DIFFICULTY
             throwOnReadKeys += GameRepository.KEY_CONTROL_MODE
         }
@@ -85,6 +87,7 @@ class GameRepositoryTest {
         assertEquals(12450, settings.highScore)
         assertEquals(7, settings.highestLevel)
         assertFalse(settings.soundEnabled)
+        assertFalse(settings.musicEnabled)
         assertEquals(Difficulty.NORMAL, settings.difficulty)
         assertEquals(ControlMode.SWIPE, settings.controlMode)
     }
@@ -146,6 +149,7 @@ class GameRepositoryTest {
         val updated = repo.updateSettings {
             it.copy(
                 soundEnabled = false,
+                musicEnabled = false,
                 hapticsEnabled = false,
                 reducedMotion = true,
                 difficulty = Difficulty.HARD,
@@ -156,6 +160,7 @@ class GameRepositoryTest {
         assertEquals(4200, updated.highScore)
         assertEquals(5, updated.highestLevel)
         assertFalse(updated.soundEnabled)
+        assertFalse(updated.musicEnabled)
         assertFalse(updated.hapticsEnabled)
         assertTrue(updated.reducedMotion)
         assertEquals(Difficulty.HARD, updated.difficulty)
