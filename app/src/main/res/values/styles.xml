@@ -14,6 +14,7 @@
     <style name="Theme.ZoneCapture.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/zonecapture_bg</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash</item>
+        <item name="android:windowSplashScreenBrandingImage">@drawable/splash_branding_happy_puppy</item>
         <item name="postSplashScreenTheme">@style/Theme.ZoneCapture</item>
     </style>
 </resources>

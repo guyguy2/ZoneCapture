@@ -109,6 +109,7 @@ class StartupSplashControllerTest {
         val stylesXml = File(appDir, "src/main/res/values/styles.xml").readText()
         val manifestXml = File(appDir, "src/main/AndroidManifest.xml").readText()
         val splashIcon = File(appDir, "src/main/res/drawable/ic_splash.xml")
+        val splashBranding = File(appDir, "src/main/res/drawable-xxxhdpi/splash_branding_happy_puppy.webp")
         val studioLogo = File(appDir, "src/main/assets/images/happy_puppy_logo.png")
 
         assertTrue("colors.xml must pin #0B1020", colorsXml.contains("#0B1020", ignoreCase = true))
@@ -116,10 +117,12 @@ class StartupSplashControllerTest {
         assertTrue("styles.xml must inherit Theme.SplashScreen", stylesXml.contains("Theme.SplashScreen"))
         assertTrue("styles.xml must set windowSplashScreenBackground", stylesXml.contains("windowSplashScreenBackground"))
         assertTrue("styles.xml must set windowSplashScreenAnimatedIcon", stylesXml.contains("windowSplashScreenAnimatedIcon"))
+        assertTrue("styles.xml must set windowSplashScreenBrandingImage", stylesXml.contains("windowSplashScreenBrandingImage"))
         assertTrue("styles.xml must set postSplashScreenTheme", stylesXml.contains("postSplashScreenTheme"))
         assertTrue("styles.xml must set shortEdges cutout mode", stylesXml.contains("shortEdges"))
         assertTrue("AndroidManifest.xml must apply Theme.ZoneCapture.Starting", manifestXml.contains("@style/Theme.ZoneCapture.Starting"))
         assertTrue("res/drawable/ic_splash.xml must exist", splashIcon.exists())
+        assertTrue("res/drawable-xxxhdpi/splash_branding_happy_puppy.webp must exist", splashBranding.exists() && splashBranding.length() > 0L)
         assertTrue("assets/images/happy_puppy_logo.png must exist", studioLogo.exists() && studioLogo.length() > 0L)
     }
 
