@@ -1,0 +1,15 @@
+# ZoneCapture - AGENTS.md
+
+Repo-specific contract for **ZoneCapture**. Workspace rules in [../AGENTS.md](../AGENTS.md) also apply.
+
+## Identity
+- **Package ID:** `com.happypuppy.zonecapture` (`cicd/apps.json` alias: `zonecapture`)
+- **Stack:** libGDX (Kotlin, JVM 17); `minSdk = 31`, `compileSdk = 36`, `targetSdk = 36`; `portrait` (`ExtendViewport(540f, 960f)`); zero `INTERNET` permission
+
+## Architecture & Invariants
+- `core/` (`ZoneGrid`, `ZoneFillAlgorithm`, `ZoneSimulation`, `ZoneCaptureEngine`, `CollisionDetection`, `EnemySpawner`, `EnemyUpdater`, `PlayerController`, `GameModels`) and `ui/StartupSplashController.kt` MUST have zero `android.*` or `com.badlogic.gdx.*` imports so JVM unit tests run deterministically.
+- `render/` (`ZoneSprites`, `BoardRenderer`, `BoardLayout`, `SectorTheme`), `input/` (`GameInputController`), `audio/` (`AudioContracts`), `ui/` (`UiContracts`, `UiLayoutGeometry`), and `data/` (`GameRepository`, `GameSettings`) isolate platform drivers (`AndroidHapticDriver`, `AndroidPreferencesStore`).
+- Preserve core gameplay invariants: byte-backed `ZoneGrid` (zero per-frame allocations), 75% flood-fill territory claim across 4 looping sectors, Level 3+ `TracerEnemy` border patrols, and swipe-anywhere + bottom touch pad controls.
+
+## Build & Verify
+See [README.md](README.md) (`emulator-5564` for `Pixel_10`).

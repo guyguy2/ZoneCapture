@@ -48,7 +48,7 @@ app/src/main/
 Requires JDK 17+ (e.g., Android Studio's bundled JBR) and Android SDK 36.
 
 ```bash
-# Run all 137 pure-JVM unit tests
+# Run pure-JVM unit tests
 JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
   ./gradlew :app:testDebugUnitTest
 
@@ -73,7 +73,7 @@ JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
 - **Language:** Kotlin (JVM 17 target)
 - **Android SDK:** `minSdk = 31`, `compileSdk = 36`, `targetSdk = 36`
 - **Build:** Android Gradle Plugin `9.5.2`, Gradle `9.9.2`, R8 minification + resource shrinking
-- **Testing:** JUnit `4.13.2` (137 JVM unit tests)
+- **Testing:** JUnit 4 (pure-JVM unit tests)
 
 ## License
 
