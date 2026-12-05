@@ -1,2 +1,2 @@
-What's new in 1.1.0:
-- Upgraded to 16-bit pixel-art sprites, 4 sector backdrops, animated FX, and chiptune background music
+What's new in 1.1.1:
+- Added Happy Puppy Apps branding to the startup splash screen
