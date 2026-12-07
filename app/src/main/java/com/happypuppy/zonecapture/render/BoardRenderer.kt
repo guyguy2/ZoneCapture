@@ -64,6 +64,7 @@ class BoardRenderer(
     private val scratchColor = Color()
     private val scratchColor2 = Color()
     private val scratchSectorAccent = Color()
+    private val scratchPlayerMetrics = PlayerMarkerMetrics()
     private val glyphLayout = GlyphLayout()
 
     private val claimWaves = Array(MAX_CLAIM_WAVES) { ClaimWave() }
@@ -154,18 +155,17 @@ class BoardRenderer(
         // Re-enable GL_BLEND after SpriteBatch.end() before translucent ShapeRenderer draws.
         enableAlphaBlend()
 
-        // Pass 2: Subtle structural grid lines, claim waves, plasma trail, shockwaves & entity halos.
+        // Pass 2: Subtle structural grid lines, claim waves, plasma trail, shockwaves & enemy halos.
         drawGridLines(shapes, layout, ox, oy)
 
         shapes.begin(ShapeRenderer.ShapeType.Filled)
         drawClaimWaves(shapes, layout, scratchSectorAccent, ox, oy, reducedMotion)
         drawActiveTrail(shapes, layout, sim, scratchSectorAccent, ox, oy, reducedMotion)
         drawShockwaves(shapes, layout, ox, oy)
-        drawEntityAuras(shapes, layout, sim, ox, oy, reducedMotion)
+        drawEnemyAuras(shapes, layout, sim.enemies, ox, oy)
         shapes.end()
 
-        // Pass 3: Animated 16-bit entity sprites & pooled 3-frame burst explosions.
-        var missingPlayerSprite = false
+        // Pass 3: Animated 16-bit enemy sprites.
         var missingOrbSprite = false
         var missingTracerSprite = false
         batch.begin()
@@ -173,30 +173,62 @@ class BoardRenderer(
             missingOrbSprite = true
             missingTracerSprite = true
         }
-        if (!drawPlayerSprite(batch, layout, sim, ox, oy, reducedMotion)) {
-            missingPlayerSprite = true
-        }
-        drawSpriteEffects(batch, ox, oy)
         batch.setColor(1f, 1f, 1f, 1f)
         batch.end()
 
-        // Pass 4: Fallback vectors (if any sprite missing), pooled particles, danger vignette, impact flash & neon bezel.
+        // Pass 4: Fallback enemy vectors (if missing), danger vignette, impact flash & neon bezel.
         enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
         if (missingOrbSprite || missingTracerSprite) {
             drawFallbackEnemies(shapes, layout, sim.enemies, ox, oy, reducedMotion)
         }
-        if (missingPlayerSprite) {
-            drawPlayerCursor(shapes, layout, sim, ox, oy, reducedMotion)
-        }
-        drawParticles(shapes, ox, oy)
         drawDangerVignette(shapes, layout, sim, ox, oy, reducedMotion)
         drawImpactFlash(shapes, layout, ox, oy)
         shapes.end()
 
         drawBoardOutline(shapes, layout, sim, scratchSectorAccent, ox, oy, reducedMotion)
 
-        // Pass 5: Floating combo / score popup text.
+        // Pass 5: Topmost high-contrast player visibility beacon, ship sprite, burst VFX & particles.
+        val danger = if (sim.player.trail.isNotEmpty()) {
+            maxOf(sim.dangerProximity.coerceIn(0f, 1f), dangerBoost)
+        } else {
+            0f
+        }
+        PlayerMarkerMath.fillMetrics(
+            out = scratchPlayerMetrics,
+            cellSize = layout.cellSize,
+            gridX = sim.player.position.x,
+            gridY = sim.player.position.y,
+            gridWidth = layout.gridWidth,
+            gridHeight = layout.gridHeight,
+            dangerProximity = danger,
+            elapsedTime = elapsedTime,
+            reducedMotion = reducedMotion,
+        )
+
+        enableAlphaBlend()
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        drawPlayerVisibilityBeacon(shapes, layout, sim, scratchPlayerMetrics, danger, ox, oy)
+        shapes.end()
+
+        var missingPlayerSprite = false
+        batch.begin()
+        if (!drawPlayerSprite(batch, layout, sim, scratchPlayerMetrics, ox, oy, reducedMotion)) {
+            missingPlayerSprite = true
+        }
+        drawSpriteEffects(batch, ox, oy)
+        batch.setColor(1f, 1f, 1f, 1f)
+        batch.end()
+
+        enableAlphaBlend()
+        shapes.begin(ShapeRenderer.ShapeType.Filled)
+        if (missingPlayerSprite) {
+            drawPlayerCursor(shapes, layout, sim, ox, oy, reducedMotion)
+        }
+        drawParticles(shapes, ox, oy)
+        shapes.end()
+
+        // Pass 6: Floating combo / score popup text.
         drawFloatingTexts(batch, font, ox, oy, fontScaleFactor)
 
         enableAlphaBlend()
@@ -703,19 +735,18 @@ class BoardRenderer(
         }
     }
 
-    private fun drawEntityAuras(
+    private fun drawEnemyAuras(
         shapes: ShapeRenderer,
         layout: BoardLayout,
-        sim: ZoneSimulation,
+        enemies: List<EnemyState>,
         ox: Float,
         oy: Float,
-        reducedMotion: Boolean,
     ) {
         val cs = layout.cellSize
         val gh = layout.gridHeight
 
-        for (i in sim.enemies.indices) {
-            val enemy = sim.enemies[i]
+        for (i in enemies.indices) {
+            val enemy = enemies[i]
             val ex = ox + enemy.position.x * cs
             val ey = oy + (gh - enemy.position.y) * cs
             val er = (enemy.radius * cs).coerceAtLeast(cs * 0.42f)
@@ -731,15 +762,69 @@ class BoardRenderer(
                 shapes.circle(ex, ey, er * 1.85f, 16)
             }
         }
+    }
 
+    private fun drawPlayerVisibilityBeacon(
+        shapes: ShapeRenderer,
+        layout: BoardLayout,
+        sim: ZoneSimulation,
+        metrics: PlayerMarkerMetrics,
+        danger: Float,
+        ox: Float,
+        oy: Float,
+    ) {
+        val cs = layout.cellSize
         val px = ox + (sim.player.position.x + 0.5f) * cs
-        val py = oy + (gh - 0.5f - sim.player.position.y) * cs
-        val danger = if (sim.player.trail.isNotEmpty()) maxOf(sim.dangerProximity, dangerBoost) else 0f
-        val pulse = if (reducedMotion) 1f else 0.92f + 0.10f * sin(elapsedTime * 8f)
-        scratchColor.set(COLOR_ACCENT_CYAN).lerp(COLOR_ORB, danger * 0.75f)
-        scratchColor.a = (0.24f + danger * 0.18f)
+        val py = oy + (layout.gridHeight - 0.5f - sim.player.position.y) * cs
+
+        // 1. Outer soft beacon glow
+        scratchColor.set(COLOR_PLAYER_GLOW).lerp(COLOR_ORB, danger * 0.75f)
+        scratchColor.a = metrics.outerGlowAlpha
         shapes.color = scratchColor
-        shapes.circle(px, py, cs * 1.25f * pulse, 18)
+        shapes.circle(px, py, metrics.outerGlowRadius, 24)
+
+        // 2. Dark outer collar so bright ring stays sharp against pale sector borders
+        scratchColor.set(COLOR_PLAYER_RIM_DARK)
+        scratchColor.a = 0.92f
+        shapes.color = scratchColor
+        shapes.circle(px, py, metrics.outerRimRadius, 24)
+
+        // 3. Crisp bright contrast ring
+        scratchColor.set(COLOR_PLAYER_RING)
+        if (danger > 0.35f) {
+            scratchColor.lerp(COLOR_ORB, ((danger - 0.35f) / 0.65f).coerceIn(0f, 1f) * 0.65f)
+        }
+        scratchColor.a = 0.98f
+        shapes.color = scratchColor
+        shapes.circle(px, py, metrics.contrastRingRadius, 24)
+
+        // 4. Inner dark backing plate directly behind the ship silhouette
+        scratchColor.set(COLOR_PLAYER_BACKING_DARK)
+        scratchColor.a = 0.86f
+        shapes.color = scratchColor
+        shapes.circle(px, py, metrics.innerBackingRadius, 24)
+
+        // 5. Four cardinal locator ticks with dark shadow strokes underneath bright strokes
+        val innerR = metrics.reticleTickInnerRadius
+        val outerR = metrics.reticleTickOuterRadius
+        val tickW = metrics.reticleTickWidth
+        val shadowW = tickW + 2.4f
+
+        scratchColor.set(COLOR_PLAYER_RIM_DARK)
+        scratchColor.a = metrics.reticleTickAlpha * 0.85f
+        shapes.color = scratchColor
+        shapes.rectLine(px, py + innerR, px, py + outerR, shadowW)
+        shapes.rectLine(px, py - innerR, px, py - outerR, shadowW)
+        shapes.rectLine(px - innerR, py, px - outerR, py, shadowW)
+        shapes.rectLine(px + innerR, py, px + outerR, py, shadowW)
+
+        scratchColor.set(COLOR_PLAYER_RING)
+        scratchColor.a = metrics.reticleTickAlpha
+        shapes.color = scratchColor
+        shapes.rectLine(px, py + innerR, px, py + outerR, tickW)
+        shapes.rectLine(px, py - innerR, px, py - outerR, tickW)
+        shapes.rectLine(px - innerR, py, px - outerR, py, tickW)
+        shapes.rectLine(px + innerR, py, px + outerR, py, tickW)
     }
 
     private fun drawEnemySprites(
@@ -809,6 +894,7 @@ class BoardRenderer(
         batch: SpriteBatch,
         layout: BoardLayout,
         sim: ZoneSimulation,
+        metrics: PlayerMarkerMetrics,
         ox: Float,
         oy: Float,
         reducedMotion: Boolean,
@@ -825,7 +911,7 @@ class BoardRenderer(
         val cs = layout.cellSize
         val px = ox + (sim.player.position.x + 0.5f) * cs
         val py = oy + (layout.gridHeight - 0.5f - sim.player.position.y) * cs
-        val size = cs * 2.25f
+        val size = metrics.spriteSize
 
         val hoverScale = if (!isMoving && !reducedMotion) {
             1f + 0.045f * sin(elapsedTime * 5f)
@@ -996,6 +1082,11 @@ class BoardRenderer(
 
         val dir = sim.player.direction
         if (dir == Direction.NONE) {
+            val outlineR = r * 1.24f
+            shapes.color = COLOR_PLAYER_RIM_DARK
+            shapes.triangle(px, py + outlineR, px - outlineR, py, px, py - outlineR)
+            shapes.triangle(px, py + outlineR, px, py - outlineR, px + outlineR, py)
+
             shapes.color = COLOR_ACCENT_CYAN
             shapes.triangle(px, py + r * 1.05f, px - r * 1.05f, py, px, py - r * 1.05f)
             shapes.triangle(px, py + r * 1.05f, px, py - r * 1.05f, px + r * 1.05f, py)
@@ -1009,6 +1100,19 @@ class BoardRenderer(
             val fy = -dir.dy.toFloat()
             val perpX = -fy
             val perpY = fx
+
+            val outTipX = px + fx * r * 1.45f
+            val outTipY = py + fy * r * 1.45f
+            val outLeftX = px - fx * r * 1.02f + perpX * r * 1.14f
+            val outLeftY = py - fy * r * 1.02f + perpY * r * 1.14f
+            val outRightX = px - fx * r * 1.02f - perpX * r * 1.14f
+            val outRightY = py - fy * r * 1.02f - perpY * r * 1.14f
+            val outNotchX = px - fx * r * 0.40f
+            val outNotchY = py - fy * r * 0.40f
+
+            shapes.color = COLOR_PLAYER_RIM_DARK
+            shapes.triangle(outTipX, outTipY, outLeftX, outLeftY, outNotchX, outNotchY)
+            shapes.triangle(outTipX, outTipY, outNotchX, outNotchY, outRightX, outRightY)
 
             val tipX = px + fx * r * 1.25f
             val tipY = py + fy * r * 1.25f
@@ -1575,6 +1679,10 @@ class BoardRenderer(
         private val COLOR_TRACER = Color.valueOf("F59E0B")
         private val COLOR_TRACER_CORE = Color.valueOf("FDE68A")
         private val COLOR_PLAYER = Color.valueOf("F8FAFC")
+        private val COLOR_PLAYER_GLOW = Color.valueOf("E0F2FE")
+        private val COLOR_PLAYER_RING = Color.valueOf("FFFFFF")
+        private val COLOR_PLAYER_RIM_DARK = Color(0.016f, 0.027f, 0.067f, 1f)
+        private val COLOR_PLAYER_BACKING_DARK = Color(0.024f, 0.043f, 0.094f, 1f)
         private val COLOR_TEXT_CYAN = Color.valueOf("67E8F9")
         private val COLOR_TEXT_GOLD = Color.valueOf("FDE047")
     }

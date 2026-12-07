@@ -31,9 +31,9 @@ data class BoardLayout(
 
 object BoardLayoutCalculator {
     const val TOP_HUD_HEIGHT = 72f
-    const val HUD_BOARD_GAP = 12f
-    const val SIDE_PADDING = 12f
-    const val BOTTOM_PADDING = 12f
+    const val HUD_BOARD_GAP = 18f
+    const val SIDE_PADDING = 20f
+    const val BOTTOM_PADDING = 18f
 
     fun compute(
         worldW: Float,
