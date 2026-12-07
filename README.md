@@ -4,9 +4,9 @@ A 16-bit SNES/Neo-Geo arcade Xonix territory-capture game for Android built with
 
 ## Screenshots
 
-| Title | Gameplay | Paused | Settings | Game Over |
-|---|---|---|---|---|
-| ![Title](screenshots/title.png) | ![Playing](screenshots/playing.png) | ![Paused](screenshots/paused.png) | ![Settings](screenshots/settings.png) | ![Game Over](screenshots/gameover.png) |
+| Cyber Grid | Solar Forge | Emerald Nexus | Nebula Core | Touch-Pad Controls | Title | Settings |
+|---|---|---|---|---|---|---|
+| ![Cyber Grid](screenshots/cyber_grid.png) | ![Solar Forge](screenshots/solar_forge.png) | ![Emerald Nexus](screenshots/emerald_nexus.png) | ![Nebula Core](screenshots/nebula_core.png) | ![Touch-Pad Controls](screenshots/dpad_controls.png) | ![Title](screenshots/title.png) | ![Settings](screenshots/settings.png) |
 
 ## Features
 
