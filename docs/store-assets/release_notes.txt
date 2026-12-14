@@ -1,2 +1,2 @@
-What's new in 1.1.1:
-- Added Happy Puppy Apps branding to the startup splash screen
+What's new in 1.1.2:
+- Improved player marker visibility along board edges and corners
